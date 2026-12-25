@@ -113,7 +113,7 @@ d:\merger\
 
 ## Running & Installation
 
-Double-click `DeckBind.exe` (inside `release\` or extracted from `DeckBind-v1.2.0-windows-x64.zip`).
+Double-click `DeckBind.exe` (inside `release\` or extracted from `DeckBind-v1.2.1-windows-x64.zip`).
 
 - **No Rust or Cargo required.**
 - **No LibreOffice or Microsoft Office required.**
@@ -144,8 +144,8 @@ cargo test --workspace
 
 Outputs in `release\`:
 - `release\DeckBind.exe` — standalone Windows x64 executable
-- `release\DeckBind-v1.2.0-windows-x64.zip` — distributable archive (`DeckBind.exe` + `README.txt`)
-- `release\DeckBind-v1.2.0-windows-x64.zip.sha256` — SHA-256 checksum
+- `release\DeckBind-v1.2.1-windows-x64.zip` — distributable archive (`DeckBind.exe` + `README.txt`)
+- `release\DeckBind-v1.2.1-windows-x64.zip.sha256` — SHA-256 checksum
 
 *(If an older 32-bit `C:\MinGW\bin` is on your `PATH`, exclude it and place `w64devkit\bin` and `%USERPROFILE%\.cargo\bin` ahead of it; `package-windows.ps1` does this automatically.)*
 
