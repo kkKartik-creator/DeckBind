@@ -80,7 +80,7 @@ d:\merger\
 
 ## Running & Installation
 
-Double-click `LiteMerge.exe` (inside `release\` or extracted from `LiteMerge-v1.0.0-windows-x64.zip`).
+Double-click `LiteMerge.exe` (inside `release\` or extracted from `LiteMerge-v1.1.0-windows-x64.zip`).
 
 - **No Rust or Cargo required.**
 - **No LibreOffice or Microsoft Office required.**
@@ -109,7 +109,7 @@ cargo test -- --nocapture
 
 Outputs in `release\`:
 - `release\LiteMerge.exe` — standalone Windows x64 executable
-- `release\LiteMerge-v1.0.0-windows-x64.zip` — distributable archive (`LiteMerge.exe` + `README.txt`)
-- `release\LiteMerge-v1.0.0-windows-x64.zip.sha256` — SHA-256 checksum
+- `release\LiteMerge-v1.1.0-windows-x64.zip` — distributable archive (`LiteMerge.exe` + `README.txt`)
+- `release\LiteMerge-v1.1.0-windows-x64.zip.sha256` — SHA-256 checksum
 
 *(If an older 32-bit `C:\MinGW\bin` is on your `PATH`, exclude it and place `w64devkit\bin` and `%USERPROFILE%\.cargo\bin` ahead of it; `package-windows.ps1` does this automatically.)*
