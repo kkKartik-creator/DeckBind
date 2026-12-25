@@ -85,7 +85,7 @@ where
     })
 }
 
-pub struct LiteMergeApp {
+pub struct DeckBindApp {
     appearance: AppearanceMode,
     is_dark: bool,
     palette: ThemePalette,
@@ -110,7 +110,7 @@ pub struct LiteMergeApp {
     rx: Receiver<WorkerEvent>,
 }
 
-impl LiteMergeApp {
+impl DeckBindApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme::configure_fonts(&cc.egui_ctx);
         let appearance = AppearanceMode::Dark;
@@ -467,7 +467,7 @@ impl LiteMergeApp {
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 0.0;
                             ui.label(
-                                RichText::new("LiteMerge")
+                                RichText::new("DeckBind")
                                     .size(FONT_HEADING)
                                     .strong()
                                     .color(p.text_primary),
@@ -500,7 +500,7 @@ impl LiteMergeApp {
                 let items = [
                     (ActiveView::Workspace, "Merger", "Document Workspace (Esc)"),
                     (ActiveView::Settings, "Settings", "Settings (Ctrl+,)"),
-                    (ActiveView::About, "About", "About LiteMerge"),
+                    (ActiveView::About, "About", "About DeckBind"),
                 ];
 
                 ui.spacing_mut().item_spacing.y = 4.0;
@@ -671,10 +671,7 @@ impl LiteMergeApp {
         let (title, subtitle) = match self.active_view {
             ActiveView::Workspace => ("Document Workspace", "Precision in Every Merge."),
             ActiveView::Settings => ("Settings", "Appearance and workspace defaults."),
-            ActiveView::About => (
-                "About LiteMerge",
-                "Minimal, offline-first document merging.",
-            ),
+            ActiveView::About => ("About DeckBind", "Minimal, offline-first document merging."),
         };
 
         Frame::NONE
@@ -835,7 +832,7 @@ impl LiteMergeApp {
     }
 }
 
-impl eframe::App for LiteMergeApp {
+impl eframe::App for DeckBindApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll_events(ui.ctx());
 
