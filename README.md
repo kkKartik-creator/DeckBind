@@ -1,6 +1,6 @@
 # LiteMerge – Lightweight PDF & PPTX Merger
 
-**LiteMerge** is an ultra-lightweight, offline-first Windows desktop application written in **pure Rust** with a native GUI (`eframe` / `egui` over OpenGL) — **no LibreOffice required for `.pptx`, no Microsoft Office, no WebView2, no Tauri, no Electron, and no browser runtime**.
+**LiteMerge** is an ultra-lightweight, offline-first Windows desktop application written in **pure Rust** with a native GUI (`eframe` / `egui` over OpenGL) — **no LibreOffice, no Microsoft Office, no WebView2, no Tauri, no Electron, and no browser runtime**.
 
 It merges PDF and PowerPoint (`.pptx`) documents into a single PDF in the order you choose, using an in-process Rust PPTX-to-PDF engine powered by [`office2pdf`](https://github.com/developer0hye/office2pdf) (Typst), packaged as a single standalone Windows x64 executable.
 
@@ -12,7 +12,7 @@ It merges PDF and PowerPoint (`.pptx`) documents into a single PDF in the order 
 |--------|---------|--------|
 | **`.pdf`** | Native (lossless) | Pure-Rust `lopdf` page-tree merger |
 | **`.pptx`** | Native (offline, zero external tools) | Pure-Rust `office2pdf` (Typst) |
-| **`.ppt`** *(legacy binary)* | Optional fallback only | Requires LibreOffice if installed; otherwise clearly reported as unsupported — save as `.pptx` to convert natively |
+| **`.ppt`** *(legacy binary)* | Not supported | Save as `.pptx` before importing |
 
 ---
 
@@ -26,7 +26,7 @@ It merges PDF and PowerPoint (`.pptx`) documents into a single PDF in the order 
 - **Safe Output Handling**: Never modifies input files; auto-numbers output (`name (1).pdf`, `name (2).pdf`, …) when a file already exists; cleans up temp files automatically via RAII.
 - **Live Engine Status & Progress**: Header status pill displays `Native PPTX Engine Ready`, `Converting...`, `Conversion Successful`, `Conversion Failed`, or `Unsupported Format`, paired with a live progress bar.
 - **Light & Dark Themes**: Toggle between Dark and Light modes from the header.
-- **Offline & Private**: 100% local processing; zero telemetry, accounts, cloud APIs, or background services.
+- **Offline & Private**: 100% local processing; zero telemetry, accounts, cloud APIs, subprocesses, or background services.
 
 ---
 
@@ -34,11 +34,10 @@ It merges PDF and PowerPoint (`.pptx`) documents into a single PDF in the order 
 
 LiteMerge uses `office2pdf` `0.12.1` (`default-features = false`, omitting Typst's optional LaTeX/math font bundle to keep the executable compact while retaining Windows system font discovery, embedded PPTX font extraction, and bundled `Noto Sans` / `Noto Serif` / `Selawik` fallbacks).
 
-- **Legacy `.ppt` (OLE2 binary):** Not supported natively by `office2pdf`. Convert to `.pptx` or install LibreOffice as an optional fallback.
+- **Legacy `.ppt` (OLE2 binary):** Unsupported. Save the presentation as `.pptx` first.
 - **Encrypted / password-protected `.pptx`:** Rejected cleanly with a descriptive error (`EncryptedFile`).
 - **Dynamic elements:** Slide animations, transitions, and embedded audio/video are not rendered in static PDF output.
 - **Complex formatting & fonts:** Uninstalled exotic fonts fall back to system/bundled faces (with non-fatal warnings shown in the UI). Math equations may require a math font installed on Windows if unembedded. Some complex SmartArt, 3D effects, or chart styles can render partially and emit warnings.
-- **No console window:** When optional LibreOffice fallback is invoked for legacy `.ppt`, LiteMerge prefers `soffice.com` with `CREATE_NO_WINDOW` and null stdin.
 
 ---
 
@@ -68,12 +67,11 @@ d:\merger\
 ├── src\
 │   ├── main.rs               # Native eframe entrypoint & viewport configuration
 │   ├── app.rs                # Native egui UI, status indicators, drag-and-drop, worker channels
-│   ├── converter.rs          # Native office2pdf PPTX converter & optional .ppt fallback router
-│   ├── converter_tests.rs    # Automated PPTX test suite & optional LibreOffice comparison
+│   ├── converter.rs          # Native office2pdf PPTX converter
+│   ├── converter_tests.rs    # Automated PPTX conversion & rejection test suite
 │   ├── files.rs              # File dialogs, overwrite guard, auto-numbering, merge pipeline
-│   ├── libreoffice.rs        # Optional silent fallback for legacy .ppt files only
 │   └── merger.rs             # Pure-Rust PDF parsing, page-tree rebuilding & merging
-├── .cargo\config.toml        # Static CRT config for MSVC builds
+├── .cargo\config.toml        # Static CRT (MSVC) & --exclude-all-symbols (GNU)
 ├── build.rs                  # Embeds icon, version metadata & Windows 10/11 DPI manifest
 └── Cargo.toml
 ```
@@ -85,7 +83,7 @@ d:\merger\
 Double-click `LiteMerge.exe` (inside `release\` or extracted from `LiteMerge-v0.2.0-windows-x64.zip`).
 
 - **No Rust or Cargo required.**
-- **No LibreOffice or Microsoft Office required for `.pdf` and `.pptx`.**
+- **No LibreOffice or Microsoft Office required.**
 - **No WebView2 or VC++ Redistributable required.**
 
 ---
@@ -102,7 +100,7 @@ Double-click `LiteMerge.exe` (inside `release\` or extracted from `LiteMerge-v0.
 ```powershell
 cd d:\merger
 
-# Run all unit & PPTX conversion tests (including optional LibreOffice comparison)
+# Run all unit & PPTX conversion tests
 cargo test -- --nocapture
 
 # Build, verify PE/DLL imports, and package standalone release zip + SHA-256
