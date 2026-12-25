@@ -116,10 +116,9 @@ Features:
 - Automatically appends (1), (2), ... if the output filename already exists.
 - Toggle Light / Dark theme from the header.
 
-Legacy .ppt format:
-- Native conversion supports OOXML .pptx files.
-- For legacy binary .ppt files, save them as .pptx in PowerPoint/Impress
-  (or install LibreOffice as an optional fallback).
+Unsupported formats:
+- Legacy binary .ppt files are not supported. Save them as .pptx in
+  PowerPoint or another presentation editor first.
 
 Privacy:
 - 100% local, offline processing. No telemetry, accounts, or internet access.
