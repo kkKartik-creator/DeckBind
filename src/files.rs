@@ -247,7 +247,7 @@ pub fn compose_output_path(folder: &Path, filename: &str) -> PathBuf {
     let trimmed = filename.trim();
     let base = if trimmed.is_empty() {
         "merged_document.pdf".to_string()
-    } else if trimmed.len() >= 4 && trimmed[trimmed.len() - 4..].eq_ignore_ascii_case(".pdf") {
+    } else if trimmed.to_ascii_lowercase().ends_with(".pdf") {
         trimmed.to_string()
     } else {
         format!("{trimmed}.pdf")
@@ -580,6 +580,18 @@ mod tests {
             compose_output_path(Path::new(""), "alone"),
             PathBuf::from("alone.pdf")
         );
+        assert_eq!(compose_output_path(dir, "रिपोर्ट"), dir.join("रिपोर्ट.pdf"));
+        assert_eq!(compose_output_path(dir, "报告书"), dir.join("报告书.pdf"));
+        assert_eq!(
+            compose_output_path(dir, "रिपोर्ट.pdf"),
+            dir.join("रिपोर्ट.pdf")
+        );
+        assert_eq!(
+            compose_output_path(dir, "报告书.PDF"),
+            dir.join("报告书.PDF")
+        );
+        assert_eq!(compose_output_path(dir, "résumé"), dir.join("résumé.pdf"));
+        assert_eq!(compose_output_path(dir, "report"), dir.join("report.pdf"));
     }
 
     #[test]
