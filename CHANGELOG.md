@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-25
+
+### Security
+- Excluded pages could remain recoverable in merged PDFs in 1.2.0.
+  Re-create any affected files and replace copies you have shared.
+
 ## [1.2.0] - 2026-12-25
 
 ### Added
