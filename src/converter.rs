@@ -1,4 +1,3 @@
-use crate::libreoffice;
 use office2pdf::config::{ConvertOptions, Format};
 use office2pdf::error::ConvertError;
 use std::fmt;
@@ -18,7 +17,6 @@ pub enum ConversionError {
     EncryptedFile(String),
     CorruptedOrParseError(String),
     RenderError(String),
-    FallbackError(String),
 }
 
 impl ConversionError {
@@ -33,8 +31,7 @@ impl fmt::Display for ConversionError {
             Self::UnsupportedFormat(msg)
             | Self::EncryptedFile(msg)
             | Self::CorruptedOrParseError(msg)
-            | Self::RenderError(msg)
-            | Self::FallbackError(msg) => f.write_str(msg),
+            | Self::RenderError(msg) => f.write_str(msg),
         }
     }
 }
@@ -127,50 +124,6 @@ pub fn convert_pptx_native(
         page_count,
         warnings,
     })
-}
-
-/// Converts a presentation file to PDF:
-/// - `.pptx` is converted natively in pure Rust via `office2pdf`.
-/// - Legacy `.ppt` uses LibreOffice only if already installed as an optional fallback.
-pub fn convert_presentation(
-    input_file: &Path,
-    out_dir: &Path,
-) -> Result<PptxConvertOutput, ConversionError> {
-    let ext = input_file
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-
-    match ext.as_str() {
-        "pptx" => convert_pptx_native(input_file, out_dir),
-        "ppt" => {
-            if libreoffice::find_libreoffice_executable().is_some() {
-                let pdf_path = libreoffice::convert_presentation_to_pdf(input_file, out_dir)
-                    .map_err(ConversionError::FallbackError)?;
-                let page_count = std::fs::read(&pdf_path)
-                    .ok()
-                    .map(|bytes| pdf_page_count(&bytes))
-                    .unwrap_or(0);
-                Ok(PptxConvertOutput {
-                    pdf_path,
-                    page_count,
-                    warnings: vec![
-                        "Legacy .ppt converted via optional LibreOffice fallback.".to_string(),
-                    ],
-                })
-            } else {
-                Err(ConversionError::UnsupportedFormat(
-                    "Legacy .ppt format is not supported by the native PPTX engine. \
-                     Save the file as .pptx (or install LibreOffice for optional legacy .ppt fallback)."
-                        .to_string(),
-                ))
-            }
-        }
-        other => Err(ConversionError::UnsupportedFormat(format!(
-            "Unsupported presentation format '.{other}'. Only .pptx is natively supported."
-        ))),
-    }
 }
 
 #[cfg(test)]
