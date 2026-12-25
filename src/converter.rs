@@ -70,25 +70,33 @@ pub fn convert_pptx_native(
     })?;
 
     let options = ConvertOptions::default();
-    let result =
-        office2pdf::convert_bytes(&data, Format::Pptx, &options).map_err(|err| match err {
-            ConvertError::UnsupportedEncryption => ConversionError::EncryptedFile(format!(
-                "'{file_name}' is encrypted or password-protected and cannot be converted. \
+    let convert_outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        office2pdf::convert_bytes(&data, Format::Pptx, &options)
+    }))
+    .map_err(|_| {
+        ConversionError::RenderError(format!(
+            "Native PPTX converter encountered an unexpected internal error while processing '{file_name}'."
+        ))
+    })?;
+
+    let result = convert_outcome.map_err(|err| match err {
+        ConvertError::UnsupportedEncryption => ConversionError::EncryptedFile(format!(
+            "'{file_name}' is encrypted or password-protected and cannot be converted. \
                  Remove the password protection and try again."
-            )),
-            ConvertError::UnsupportedFormat(msg) => ConversionError::UnsupportedFormat(format!(
-                "Unsupported format for '{file_name}': {msg}"
-            )),
-            ConvertError::Parse(msg) => ConversionError::CorruptedOrParseError(format!(
-                "Failed to parse '{file_name}': {msg}. The file may be corrupted or invalid."
-            )),
-            ConvertError::Io(e) => ConversionError::CorruptedOrParseError(format!(
-                "I/O error while processing '{file_name}': {e}"
-            )),
-            ConvertError::Render(msg) => ConversionError::RenderError(format!(
-                "Failed to render '{file_name}' to PDF: {msg}"
-            )),
-        })?;
+        )),
+        ConvertError::UnsupportedFormat(msg) => ConversionError::UnsupportedFormat(format!(
+            "Unsupported format for '{file_name}': {msg}"
+        )),
+        ConvertError::Parse(msg) => ConversionError::CorruptedOrParseError(format!(
+            "Failed to parse '{file_name}': {msg}. The file may be corrupted or invalid."
+        )),
+        ConvertError::Io(e) => ConversionError::CorruptedOrParseError(format!(
+            "I/O error while processing '{file_name}': {e}"
+        )),
+        ConvertError::Render(msg) => {
+            ConversionError::RenderError(format!("Failed to render '{file_name}' to PDF: {msg}"))
+        }
+    })?;
 
     if !result.pdf.starts_with(b"%PDF-") {
         return Err(ConversionError::RenderError(format!(
