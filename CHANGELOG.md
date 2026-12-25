@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-25
+
 ### Added
 - Faithful PDF merging: preserves nested bookmarks under each document's title, internal links and deduplicated named destinations (PDF 1.1 `/Dests` and PDF 1.2+ `/Names -> /Dests`), and deduplicated `AcroForm` fields without merging values.
 - Explicit rejection of user-password-protected PDFs with a clear error message instead of silently skipping them.
