@@ -1,6 +1,6 @@
 [package]
 name = "litemerge"
-version = "1.0.0"
+version = "1.1.0"
 description = "LiteMerge - Lightweight PDF & PPTX Merger"
 authors = ["LiteMerge Team"]
 edition = "2024"
