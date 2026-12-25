@@ -1,5 +1,7 @@
 # LiteMerge – Lightweight PDF & PPTX Merger
 
+![LiteMerge Document Workspace](assets/screenshot.png)
+
 **LiteMerge** is an ultra-lightweight, offline-first Windows desktop application written in **pure Rust** with a native GUI (`eframe` / `egui` over OpenGL) — **no LibreOffice, no Microsoft Office, no WebView2, no Tauri, no Electron, and no browser runtime**.
 
 It merges PDF and PowerPoint (`.pptx`) documents into a single PDF in the order you choose, using an in-process Rust PPTX-to-PDF engine powered by [`office2pdf`](https://github.com/developer0hye/office2pdf) (Typst), packaged as a single standalone Windows x64 executable.
@@ -10,7 +12,7 @@ It merges PDF and PowerPoint (`.pptx`) documents into a single PDF in the order 
 
 | Format | Support | Engine |
 |--------|---------|--------|
-| **`.pdf`** | Native (lossless) | Pure-Rust `lopdf` page-tree merger |
+| **`.pdf`** | Native (page-content merge; see limitations) | Pure-Rust `lopdf` page-tree merger |
 | **`.pptx`** | Native (offline, zero external tools) | Pure-Rust `office2pdf` (Typst) |
 | **`.ppt`** *(legacy binary)* | Not supported | Save as `.pptx` before importing |
 
@@ -19,13 +21,12 @@ It merges PDF and PowerPoint (`.pptx`) documents into a single PDF in the order 
 ## Key Features
 
 - **Native `.pptx` Conversion**: Converts OOXML `.pptx` presentations directly inside the Rust process — no LibreOffice, Microsoft Office, subprocesses, or internet connection required.
-- **Lossless PDF Merging**: Merges multiple PDFs via `lopdf` preserving fonts, vectors, and images.
+- **PDF Merging**: Merges multiple PDFs via `lopdf` preserving page content (fonts, vectors, and images) while adding a top-level bookmark per merged document.
 - **Mixed Merge**: Combine `.pdf` and `.pptx` files together in any sequence.
-- **Drag & Drop**: Drag files directly from Windows Explorer onto the window or click **Browse Files**.
-- **Reorder & Remove**: Move items up (`↑`) or down (`↓`), remove individual files, or clear the list.
-- **Safe Output Handling**: Never modifies input files; auto-numbers output (`name (1).pdf`, `name (2).pdf`, …) when a file already exists; cleans up temp files automatically via RAII.
-- **Live Engine Status & Progress**: Header status pill displays `Native PPTX Engine Ready`, `Converting...`, `Conversion Successful`, `Conversion Failed`, or `Unsupported Format`, paired with a live progress bar.
-- **Light & Dark Themes**: Toggle between Dark and Light modes from the header.
+- **In-App PDF Preview**: Click any queued `.pdf` row (or right-click → **Preview PDF**) to preview pages offline via `hayro` with pagination and zoom.
+- **Drag & Drop Reordering**: Drag files from Windows Explorer to import; reorder the queue with the drag handle, up/down controls, or right-click menu.
+- **Safe Output Handling**: Never modifies input files; auto-numbers output (`name (1).pdf`, `name (2).pdf`, …) when a file already exists; handles Unicode filenames safely; cleans up temp files automatically via RAII.
+- **Monochromatic Dark & Light Themes**: Futuristic wireframe dark theme (`#090909` / `#171717` / `#EDEDED`) with matching light and system modes in Settings (`Ctrl+,`).
 - **Offline & Private**: 100% local processing; zero telemetry, accounts, cloud APIs, subprocesses, or background services.
 
 ---
@@ -34,8 +35,10 @@ It merges PDF and PowerPoint (`.pptx`) documents into a single PDF in the order 
 
 LiteMerge uses `office2pdf` `0.12.1` (`default-features = false`, omitting Typst's optional LaTeX/math font bundle to keep the executable compact while retaining Windows system font discovery, embedded PPTX font extraction, and bundled `Noto Sans` / `Noto Serif` / `Selawik` fallbacks).
 
+- **PDF catalog structures dropped on merge:** While page content (fonts, vectors, and images) is preserved, merging builds a new PDF catalog. Original bookmarks/outlines, fillable form definitions (`AcroForm`), and named link targets are dropped, so fillable forms and some internal links can stop working. A fresh top-level bookmark is created for each merged document.
 - **Legacy `.ppt` (OLE2 binary):** Unsupported. Save the presentation as `.pptx` first.
-- **Encrypted / password-protected `.pptx`:** Rejected cleanly with a descriptive error (`EncryptedFile`).
+- **Encrypted / password-protected files:** Rejected cleanly with a descriptive error (`EncryptedFile` for `.pptx`; preview error with external-open button for PDFs).
+- **Preview CMap limits:** `hayro` is built with `embed-fonts` only (without `embed-cmaps`) to keep the executable compact; rare CJK or special-encoding PDFs may miss glyphs in preview (use **Open** for full viewer fidelity).
 - **Dynamic elements:** Slide animations, transitions, and embedded audio/video are not rendered in static PDF output.
 - **Complex formatting & fonts:** Uninstalled exotic fonts fall back to system/bundled faces (with non-fatal warnings shown in the UI). Math equations may require a math font installed on Windows if unembedded. Some complex SmartArt, 3D effects, or chart styles can render partially and emit warnings.
 
@@ -46,9 +49,10 @@ LiteMerge uses `office2pdf` `0.12.1` (`default-features = false`, omitting Typst
 | Crate | Purpose | License |
 |-------|---------|---------|
 | `eframe` (`glow`, `default_fonts`) | Native OpenGL desktop GUI | MIT / Apache-2.0 |
-| `lopdf` | Lossless PDF parsing & merging | MIT |
+| `hayro` (`embed-fonts`) | Offline in-app PDF page preview rasterizer | MIT / Apache-2.0 |
+| `lopdf` | PDF parsing, page-tree merging & bookmarks | MIT |
 | `office2pdf` (`default-features = false`) | Pure-Rust `.pptx` → PDF conversion | Apache-2.0 |
-| `rfd` | Native Windows Open/Save dialogs | MIT |
+| `rfd` | Native Windows Open/Save/Folder dialogs | MIT |
 | `tempfile` | RAII temporary directories | MIT / Apache-2.0 |
 | `winresource` *(build)* | Embedded icon, metadata & manifest | MIT |
 | `zip` *(dev-only)* | Builds `.pptx` fixtures in tests | MIT |
@@ -59,21 +63,35 @@ LiteMerge uses `office2pdf` `0.12.1` (`default-features = false`, omitting Typst
 
 ```
 d:\merger\
+├── .github\workflows\ci.yml  # GitHub Actions CI (rustfmt + cargo test on Windows)
 ├── assets\
-│   ├── icon.ico              # Embedded Windows executable icon
-│   └── icon.png              # Runtime window icon
+│   ├── icons\                # Multi-size PNG icons (16×16 to 256×256)
+│   ├── favicon.ico / .png    # Favicons
+│   ├── icon.ico / .png / .svg # Embedded Windows EXE, runtime & master vector icon
+│   ├── logo.svg              # Transparent brand mark
+│   └── screenshot.png        # Application screenshot
 ├── scripts\
 │   └── package-windows.ps1   # Tests, builds x64 release, verifies DLLs, packages zip + sha256
 ├── src\
-│   ├── main.rs               # Native eframe entrypoint & viewport configuration
-│   ├── app.rs                # Native egui UI, status indicators, drag-and-drop, worker channels
-│   ├── converter.rs          # Native office2pdf PPTX converter
+│   ├── app\
+│   │   ├── mod.rs            # LiteMergeApp state, sidebar, header, status bar, worker guards
+│   │   ├── workspace.rs      # Upload area, queue integration, output config, progress/results
+│   │   ├── settings.rs       # Appearance, default output directory & engine info
+│   │   └── about.rs          # Brand showcase, architecture summary & shortcuts
+│   ├── converter.rs          # Native office2pdf PPTX converter (with panic guard)
 │   ├── converter_tests.rs    # Automated PPTX conversion & rejection test suite
-│   ├── files.rs              # File dialogs, overwrite guard, auto-numbering, merge pipeline
-│   └── merger.rs             # Pure-Rust PDF parsing, page-tree rebuilding & merging
+│   ├── files.rs              # File/folder dialogs, page counts, Unicode output paths, pipeline
+│   ├── icons.rs              # DPI-independent vector UI icons & brand mark
+│   ├── main.rs               # Native eframe entrypoint & viewport configuration
+│   ├── merger.rs             # Pure-Rust PDF parsing, page-tree rebuilding & merging
+│   ├── preview.rs            # In-app offline PDF preview modal (hayro)
+│   ├── queue.rs              # Animated 3-row document queue with DnD reordering
+│   ├── theme.rs              # Monochromatic dark/light design system & font loader
+│   └── wireframe.rs          # Subtle corner wireframe & convergence painters
 ├── .cargo\config.toml        # Static CRT (MSVC) & --exclude-all-symbols (GNU)
 ├── build.rs                  # Embeds icon, version metadata & Windows 10/11 DPI manifest
-└── Cargo.toml
+├── Cargo.toml
+└── LICENSE                   # MIT License
 ```
 
 ---
@@ -113,3 +131,9 @@ Outputs in `release\`:
 - `release\LiteMerge-v1.1.0-windows-x64.zip.sha256` — SHA-256 checksum
 
 *(If an older 32-bit `C:\MinGW\bin` is on your `PATH`, exclude it and place `w64devkit\bin` and `%USERPROFILE%\.cargo\bin` ahead of it; `package-windows.ps1` does this automatically.)*
+
+---
+
+## License
+
+LiteMerge is licensed under the [MIT License](LICENSE).
