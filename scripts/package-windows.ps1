@@ -1,3 +1,8 @@
+param(
+    [string]$Target = 'x86_64-pc-windows-gnu',
+    [string]$VersionOverride = ''
+)
+
 $ErrorActionPreference = 'Stop'
 
 $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot '..')
@@ -12,14 +17,17 @@ try {
     if (Test-Path $cargoBin) { $prefix += $cargoBin }
     $env:PATH = (($prefix + $cleanEntries) -join ';')
 
-    $cargoToml = Get-Content (Join-Path $RepoRoot 'Cargo.toml') -Raw
-    if ($cargoToml -match '(?m)^version\s*=\s*"([^"]+)"') {
-        $Version = $matches[1]
+    if ($VersionOverride) {
+        $Version = $VersionOverride.TrimStart('v')
     } else {
-        throw 'Could not parse version from Cargo.toml'
+        $cargoToml = Get-Content (Join-Path $RepoRoot 'Cargo.toml') -Raw
+        if ($cargoToml -match '(?m)^version\s*=\s*"([^"]+)"') {
+            $Version = $matches[1]
+        } else {
+            throw 'Could not parse version from Cargo.toml'
+        }
     }
 
-    $Target = 'x86_64-pc-windows-gnu'
     Write-Host "==> Running unit tests..."
     cargo test --workspace
     if ($LASTEXITCODE -ne 0) { throw "cargo test failed with exit code $LASTEXITCODE" }
@@ -59,7 +67,7 @@ try {
             'comdlg32.dll', 'dwmapi.dll', 'uxtheme.dll', 'imm32.dll', 'ntdll.dll',
             'msvcrt.dll', 'bcryptprimitives.dll', 'bcrypt.dll', 'propsys.dll',
             'shlwapi.dll', 'winmm.dll', 'userenv.dll', 'ws2_32.dll', 'rpcrt4.dll',
-            'crypt32.dll', 'version.dll'
+            'crypt32.dll', 'version.dll', 'ucrtbase.dll'
         )
         $forbiddenPatterns = '^(vcruntime|msvcp|libgcc|libwinpthread|libstdc\+\+|webview2loader)'
 
