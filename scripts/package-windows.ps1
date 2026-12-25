@@ -36,7 +36,7 @@ try {
     cargo build --release --target $Target
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed with exit code $LASTEXITCODE" }
 
-    $BuiltExe = Join-Path $RepoRoot "target\$Target\release\litemerge.exe"
+    $BuiltExe = Join-Path $RepoRoot "target\$Target\release\deckbind.exe"
     if (-not (Test-Path $BuiltExe)) { throw "Built executable not found: $BuiltExe" }
 
     # Verify PE architecture, subsystem, and DLL imports
@@ -89,31 +89,31 @@ try {
     $ReleaseDir = Join-Path $RepoRoot 'release'
     New-Item -ItemType Directory -Path $ReleaseDir -Force | Out-Null
 
-    $running = @(Get-Process -Name 'LiteMerge' -ErrorAction SilentlyContinue)
+    $running = @(Get-Process -Name 'DeckBind' -ErrorAction SilentlyContinue)
     foreach ($p in $running) {
-        Write-Host "==> Stopping running LiteMerge instance ($($p.Id))..."
+        Write-Host "==> Stopping running DeckBind instance ($($p.Id))..."
         Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
     }
     if ($running.Count -gt 0) { Start-Sleep -Milliseconds 500 }
 
-    $OutExe = Join-Path $ReleaseDir 'LiteMerge.exe'
+    $OutExe = Join-Path $ReleaseDir 'DeckBind.exe'
     Copy-Item $BuiltExe $OutExe -Force
 
-    $PackageName = "LiteMerge-v$Version-windows-x64"
+    $PackageName = "DeckBind-v$Version-windows-x64"
     $ZipPath = Join-Path $ReleaseDir "$PackageName.zip"
     $ShaPath = "$ZipPath.sha256"
-    $StageDir = Join-Path ([System.IO.Path]::GetTempPath()) "litemerge_stage_$([guid]::NewGuid().ToString('N'))"
+    $StageDir = Join-Path ([System.IO.Path]::GetTempPath()) "deckbind_stage_$([guid]::NewGuid().ToString('N'))"
     New-Item -ItemType Directory -Path $StageDir -Force | Out-Null
 
     try {
-        Copy-Item $OutExe (Join-Path $StageDir 'LiteMerge.exe') -Force
+        Copy-Item $OutExe (Join-Path $StageDir 'DeckBind.exe') -Force
         $readmeTxt = @"
-LiteMerge v$Version - Lightweight PDF & PPTX Merger (Windows x64)
+DeckBind v$Version - Lightweight PDF & PPTX Merger (Windows x64)
 ==================================================================
 
 No installation, Rust, Cargo, LibreOffice, Microsoft Office, or
 WebView2 runtime is required for PDF merging or PPTX conversion.
-Simply double-click LiteMerge.exe to run.
+Simply double-click DeckBind.exe to run.
 
 Features:
 - Merge multiple PDF files offline with full quality.
