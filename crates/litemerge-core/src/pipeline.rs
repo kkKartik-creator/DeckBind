@@ -1,7 +1,15 @@
 use crate::converter::{self, ConversionError};
-use crate::merger::merge_pdf_files;
+use crate::merger::{MergeError, merge_pdf_files_with_options};
+use crate::page_range::validate_page_range_syntax;
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+#[derive(Debug, Clone)]
+pub struct MergeFileRequest {
+    pub path: PathBuf,
+    pub page_range: Option<String>,
+}
 
 #[derive(Debug, Clone)]
 pub struct FileInfo {
@@ -25,6 +33,7 @@ pub struct MergeSummary {
 
 #[derive(Debug)]
 pub enum PipelineError {
+    Cancelled,
     UnsupportedFormat(String),
     Failed(String),
 }
@@ -32,6 +41,7 @@ pub enum PipelineError {
 impl fmt::Display for PipelineError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Cancelled => f.write_str("Merge cancelled."),
             Self::UnsupportedFormat(msg) | Self::Failed(msg) => f.write_str(msg),
         }
     }
@@ -276,6 +286,10 @@ pub fn unique_output_path(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
+fn is_cancelled(cancel_flag: Option<&AtomicBool>) -> bool {
+    cancel_flag.is_some_and(|flag| flag.load(Ordering::Relaxed))
+}
+
 pub fn run_merge_pipeline<F>(
     file_paths: &[PathBuf],
     output_path: &Path,
@@ -284,7 +298,26 @@ pub fn run_merge_pipeline<F>(
 where
     F: Fn(f32, String),
 {
-    if file_paths.is_empty() {
+    let requests: Vec<MergeFileRequest> = file_paths
+        .iter()
+        .map(|p| MergeFileRequest {
+            path: p.clone(),
+            page_range: None,
+        })
+        .collect();
+    run_merge_pipeline_with_options(&requests, output_path, None, on_progress)
+}
+
+pub fn run_merge_pipeline_with_options<F>(
+    requests: &[MergeFileRequest],
+    output_path: &Path,
+    cancel_flag: Option<&AtomicBool>,
+    on_progress: F,
+) -> Result<MergeSummary, PipelineError>
+where
+    F: Fn(f32, String),
+{
+    if requests.is_empty() {
         return Err(PipelineError::Failed(
             "No files selected for merging.".to_string(),
         ));
@@ -296,14 +329,30 @@ where
         ));
     }
 
+    if is_cancelled(cancel_flag) {
+        return Err(PipelineError::Cancelled);
+    }
+
     let resolved_output = unique_output_path(output_path);
 
-    // Guard against overwriting any input file
-    for src in file_paths {
-        if paths_match(src, &resolved_output) {
+    // Guard against overwriting any input file and validate page range syntax upfront
+    for req in requests {
+        if paths_match(&req.path, &resolved_output) {
             return Err(PipelineError::Failed(
                 "Output file path cannot be the same as an input file.".to_string(),
             ));
+        }
+        if let Some(spec) = req.page_range.as_deref()
+            && !spec.trim().is_empty()
+        {
+            let file_name = req
+                .path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("file");
+            validate_page_range_syntax(spec, None).map_err(|e| {
+                PipelineError::Failed(format!("Invalid page range for '{file_name}': {e}"))
+            })?;
         }
     }
 
@@ -317,12 +366,17 @@ where
             ))
         })?;
 
-    let total_files = file_paths.len();
-    let mut resolved_pdf_paths: Vec<PathBuf> = Vec::with_capacity(total_files);
+    let total_files = requests.len();
+    let mut resolved_pdf_inputs: Vec<(PathBuf, Option<String>)> = Vec::with_capacity(total_files);
     let mut warnings: Vec<String> = Vec::new();
 
     // Step 1: Pre-process files (convert presentations in isolated subdirectories)
-    for (i, input_path) in file_paths.iter().enumerate() {
+    for (i, req) in requests.iter().enumerate() {
+        if is_cancelled(cancel_flag) {
+            return Err(PipelineError::Cancelled);
+        }
+
+        let input_path = &req.path;
         if !input_path.is_file() {
             return Err(PipelineError::Failed(format!(
                 "File does not exist: {}",
@@ -360,8 +414,11 @@ where
             })?;
 
             let output = converter::convert_pptx_native(input_path, &sub_dir)?;
+            if is_cancelled(cancel_flag) {
+                return Err(PipelineError::Cancelled);
+            }
             warnings.extend(output.warnings);
-            resolved_pdf_paths.push(output.pdf_path);
+            resolved_pdf_inputs.push((output.pdf_path, req.page_range.clone()));
         } else if ext == "ppt" {
             return Err(PipelineError::UnsupportedFormat(
                 "Legacy .ppt format is not supported. Save the file as .pptx and try again."
@@ -377,7 +434,7 @@ where
                     file_name
                 ),
             );
-            resolved_pdf_paths.push(input_path.clone());
+            resolved_pdf_inputs.push((input_path.clone(), req.page_range.clone()));
         } else {
             return Err(PipelineError::UnsupportedFormat(format!(
                 "Unsupported file format for '{file_name}'. Only .pdf and .pptx files are supported."
@@ -385,18 +442,26 @@ where
         }
     }
 
+    if is_cancelled(cancel_flag) {
+        return Err(PipelineError::Cancelled);
+    }
+
     // Step 2: Merge all PDFs
     on_progress(0.6, "Combining PDF pages...".to_string());
 
-    let (total_pages, file_size) = merge_pdf_files(
-        &resolved_pdf_paths,
+    let (total_pages, file_size) = merge_pdf_files_with_options(
+        &resolved_pdf_inputs,
         &resolved_output,
+        cancel_flag,
         |step_idx, total_steps, msg| {
             let pct = 0.6 + ((step_idx as f32 / total_steps.max(1) as f32) * 0.35);
             on_progress(pct.min(0.95), msg.to_string());
         },
     )
-    .map_err(PipelineError::Failed)?;
+    .map_err(|err| match err {
+        MergeError::Cancelled => PipelineError::Cancelled,
+        MergeError::Failed(msg) => PipelineError::Failed(msg),
+    })?;
 
     let out_name = resolved_output
         .file_name()
@@ -553,5 +618,133 @@ mod tests {
         let bad_pptx = dir.path().join("bad.pptx");
         std::fs::write(&bad_pptx, b"not a zip").expect("write bad pptx");
         assert_eq!(count_document_pages(&bad_pptx), None);
+    }
+
+    #[test]
+    fn test_pipeline_cancellation_leaves_no_output() {
+        let dir = tempfile::Builder::new()
+            .prefix("litemerge_pipe_cancel_")
+            .tempdir()
+            .expect("create temp dir");
+        let pdf = dir.path().join("doc.pdf");
+        std::fs::write(&pdf, b"%PDF-1.5").expect("write placeholder");
+        let out = dir.path().join("out.pdf");
+
+        let cancel = AtomicBool::new(true);
+        let res = run_merge_pipeline_with_options(
+            &[MergeFileRequest {
+                path: pdf,
+                page_range: None,
+            }],
+            &out,
+            Some(&cancel),
+            |_, _| {},
+        );
+        assert!(matches!(res, Err(PipelineError::Cancelled)));
+        assert!(!out.exists());
+    }
+
+    #[test]
+    fn test_pipeline_page_range_validation_and_merge() {
+        use lopdf::content::{Content, Operation};
+        use lopdf::{Document, Object, Stream, dictionary};
+
+        let dir = tempfile::Builder::new()
+            .prefix("litemerge_pipe_range_")
+            .tempdir()
+            .expect("create temp dir");
+
+        let pdf_path = dir.path().join("four.pdf");
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let font_id = doc.add_object(dictionary! {
+            "Type" => "Font",
+            "Subtype" => "Type1",
+            "BaseFont" => "Helvetica",
+        });
+        let resources_id = doc.add_object(dictionary! {
+            "Font" => dictionary! { "F1" => font_id },
+        });
+        let mut page_ids = Vec::new();
+        for n in 1..=4u32 {
+            let content = Content {
+                operations: vec![
+                    Operation::new("BT", vec![]),
+                    Operation::new("Tf", vec!["F1".into(), 18.into()]),
+                    Operation::new("Td", vec![50.into(), 700.into()]),
+                    Operation::new("Tj", vec![Object::string_literal(format!("PAGE_{n}"))]),
+                    Operation::new("ET", vec![]),
+                ],
+            };
+            let cid = doc.add_object(Stream::new(dictionary! {}, content.encode().unwrap()));
+            let pid = doc.add_object(dictionary! {
+                "Type" => "Page",
+                "Parent" => pages_id,
+                "Contents" => cid,
+                "Resources" => resources_id,
+                "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+            });
+            page_ids.push(pid);
+        }
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => page_ids.iter().map(|id| (*id).into()).collect::<Vec<Object>>(),
+                "Count" => 4,
+            }),
+        );
+        let cat_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        doc.trailer.set("Root", cat_id);
+        doc.save(&pdf_path).expect("save pdf");
+
+        let out_bad = dir.path().join("bad.pdf");
+        let err = run_merge_pipeline_with_options(
+            &[MergeFileRequest {
+                path: pdf_path.clone(),
+                page_range: Some("5-2".to_string()),
+            }],
+            &out_bad,
+            None,
+            |_, _| {},
+        )
+        .expect_err("invalid range syntax must fail");
+        assert!(matches!(err, PipelineError::Failed(ref msg) if msg.contains("four.pdf")));
+        assert!(!out_bad.exists());
+
+        let out_ok = dir.path().join("selected.pdf");
+        let summary = run_merge_pipeline_with_options(
+            &[MergeFileRequest {
+                path: pdf_path,
+                page_range: Some("1, 3-4".to_string()),
+            }],
+            &out_ok,
+            None,
+            |_, _| {},
+        )
+        .expect("page range pipeline should succeed");
+        assert_eq!(summary.total_pages, 3);
+        let reopened = Document::load(&summary.output_path).expect("reload selected");
+        assert!(
+            reopened
+                .extract_text(&[1])
+                .unwrap_or_default()
+                .contains("PAGE_1")
+        );
+        assert!(
+            reopened
+                .extract_text(&[2])
+                .unwrap_or_default()
+                .contains("PAGE_3")
+        );
+        assert!(
+            reopened
+                .extract_text(&[3])
+                .unwrap_or_default()
+                .contains("PAGE_4")
+        );
     }
 }
