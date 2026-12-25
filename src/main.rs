@@ -12,7 +12,7 @@ use eframe::egui;
 
 fn main() -> eframe::Result {
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("LiteMerge — Precision in Every Merge")
+        .with_title("DeckBind — Precision in Every Merge")
         .with_inner_size([920.0, 740.0])
         .with_min_inner_size([620.0, 600.0])
         .with_drag_and_drop(true);
@@ -28,8 +28,8 @@ fn main() -> eframe::Result {
     };
 
     eframe::run_native(
-        "LiteMerge",
+        "DeckBind",
         options,
-        Box::new(|cc| Ok(Box::new(app::LiteMergeApp::new(cc)))),
+        Box::new(|cc| Ok(Box::new(app::DeckBindApp::new(cc)))),
     )
 }
