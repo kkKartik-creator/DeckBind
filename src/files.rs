@@ -1,4 +1,4 @@
-pub use litemerge_core::pipeline::*;
+pub use deckbind_core::pipeline::*;
 use std::path::{Path, PathBuf};
 
 pub fn pick_input_files() -> Vec<FileInfo> {
