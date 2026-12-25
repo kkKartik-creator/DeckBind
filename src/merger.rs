@@ -470,6 +470,12 @@ pub fn merge_documents(documents: Vec<(String, Document)>) -> Result<(Document, 
 
     // Collect pages, bookmarks, named destinations, and AcroForm fields per document
     for (doc_idx, (title, mut doc)) in documents.into_iter().enumerate() {
+        if doc.is_encrypted() {
+            return Err(format!(
+                "'{title}' is encrypted or password-protected and cannot be merged. Remove the password and try again."
+            ));
+        }
+
         let page_ids: Vec<ObjectId> = doc.get_pages().into_values().collect();
         for &page_id in &page_ids {
             if let Ok(materialized) = materialize_page_attributes(&doc, page_id) {
@@ -750,6 +756,12 @@ where
                 file_name, e
             )
         })?;
+
+        if doc.is_encrypted() {
+            return Err(format!(
+                "'{file_name}' is encrypted or password-protected and cannot be merged. Remove the password and try again."
+            ));
+        }
 
         loaded_docs.push((file_name.to_string(), doc));
     }
@@ -1406,5 +1418,331 @@ mod tests {
         assert!(values.contains("Alice"));
         assert!(values.contains("Bob"));
         assert!(values.contains("Engineering"));
+    }
+
+    fn make_encrypted_pdf(text: &str, user_pw: &str, owner_pw: &str) -> Document {
+        use lopdf::encryption::{EncryptionState, EncryptionVersion, Permissions};
+
+        let mut doc = make_test_pdf(text);
+        doc.trailer.set(
+            "ID",
+            vec![
+                Object::string_literal("0123456789abcdef"),
+                Object::string_literal("0123456789abcdef"),
+            ],
+        );
+        let state = EncryptionState::try_from(EncryptionVersion::V1 {
+            document: &doc,
+            owner_password: owner_pw,
+            user_password: user_pw,
+            permissions: Permissions::default(),
+        })
+        .expect("build encryption state");
+        doc.encrypt(&state).expect("encrypt pdf");
+        doc
+    }
+
+    #[test]
+    fn test_merge_encrypted_pdfs() {
+        let dir = tempfile::Builder::new()
+            .prefix("litemerge_encrypted_test_")
+            .tempdir()
+            .expect("create temp dir");
+
+        let plain = dir.path().join("plain.pdf");
+        let locked = dir.path().join("locked.pdf");
+        let owner_only = dir.path().join("owner_only.pdf");
+
+        make_test_pdf("PLAIN_TEXT")
+            .save(&plain)
+            .expect("save plain");
+        make_encrypted_pdf("LOCKED_TEXT", "secret", "owner")
+            .save(&locked)
+            .expect("save locked");
+        make_encrypted_pdf("OWNER_ONLY_TEXT", "", "owner")
+            .save(&owner_only)
+            .expect("save owner_only");
+
+        let locked_bytes_before = std::fs::read(&locked).expect("read locked bytes");
+
+        let out1 = dir.path().join("out1.pdf");
+        let err1 = merge_pdf_files(&[plain.clone(), locked.clone()], &out1, |_, _, _| {})
+            .expect_err("merging user-password-protected PDF must fail");
+        assert!(err1.contains("locked.pdf"), "unexpected error: {err1}");
+        assert!(
+            err1.to_ascii_lowercase().contains("password"),
+            "unexpected error: {err1}"
+        );
+        assert!(!out1.exists(), "output file must not be created on error");
+        assert_eq!(
+            std::fs::read(&locked).expect("re-read locked bytes"),
+            locked_bytes_before,
+            "encrypted input file must not be modified"
+        );
+
+        let out2 = dir.path().join("out2.pdf");
+        let err2 = merge_pdf_files(std::slice::from_ref(&locked), &out2, |_, _, _| {})
+            .expect_err("merging locked PDF alone must fail");
+        assert!(err2.contains("locked.pdf"), "unexpected error: {err2}");
+        assert!(
+            err2.to_ascii_lowercase().contains("password"),
+            "unexpected error: {err2}"
+        );
+
+        let out3 = dir.path().join("out3.pdf");
+        let (pages, _) = merge_pdf_files(&[plain, owner_only], &out3, |_, _, _| {})
+            .expect("owner-only PDF with empty user password should merge");
+        assert_eq!(pages, 2);
+        let reopened = Document::load(&out3).expect("load merged owner-only");
+        assert_eq!(reopened.get_pages().len(), 2);
+        let p1_text = reopened.extract_text(&[1]).unwrap_or_default();
+        let p2_text = reopened.extract_text(&[2]).unwrap_or_default();
+        assert!(p1_text.contains("PLAIN_TEXT"), "page 1 was: {p1_text}");
+        assert!(p2_text.contains("OWNER_ONLY_TEXT"), "page 2 was: {p2_text}");
+    }
+
+    #[test]
+    fn test_merge_preserves_rotated_pages() {
+        // Doc 1: explicit /Rotate 90 and /Rotate 180
+        let (mut doc1, _, p1_1, p1_2) = make_two_page_pdf("R90", "R180");
+        doc1.get_dictionary_mut(p1_1).unwrap().set("Rotate", 90);
+        doc1.get_dictionary_mut(p1_2).unwrap().set("Rotate", 180);
+
+        // Doc 2: inherited /Rotate 270 from /Pages, page 2 overrides with /Rotate 0
+        let (mut doc2, _, p2_1, p2_2) = make_two_page_pdf("R270", "R0");
+        let pages2_id = doc2
+            .get_dictionary(p2_1)
+            .unwrap()
+            .get(b"Parent")
+            .unwrap()
+            .as_reference()
+            .unwrap();
+        doc2.get_dictionary_mut(pages2_id)
+            .unwrap()
+            .set("Rotate", 270);
+        doc2.get_dictionary_mut(p2_2).unwrap().set("Rotate", 0);
+
+        let (mut merged, total) = merge_documents(vec![
+            ("Rot1.pdf".to_string(), doc1),
+            ("Rot2.pdf".to_string(), doc2),
+        ])
+        .expect("merge rotated pages");
+        assert_eq!(total, 4);
+
+        let mut buf = Vec::new();
+        merged.save_to(&mut buf).expect("save merged");
+        let reopened = Document::load_mem(&buf).expect("reload merged");
+        let pages = reopened.get_pages();
+        let rotations: Vec<i64> = (1u32..=4)
+            .map(|n| {
+                reopened
+                    .get_dictionary(pages[&n])
+                    .unwrap()
+                    .get(b"Rotate")
+                    .expect("Rotate must be preserved")
+                    .as_i64()
+                    .expect("Rotate integer")
+            })
+            .collect();
+        assert_eq!(rotations, vec![90, 180, 270, 0]);
+    }
+
+    #[test]
+    fn test_merge_preserves_mixed_page_sizes() {
+        let mut doc1 = Document::with_version("1.5");
+        let pages1_id = doc1.new_object_id();
+        let p_a4 = doc1.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages1_id,
+            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+        });
+        let p_letter = doc1.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages1_id,
+            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+        });
+        doc1.objects.insert(
+            pages1_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![p_a4.into(), p_letter.into()],
+                "Count" => 2,
+            }),
+        );
+        let cat1 = doc1.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages1_id });
+        doc1.trailer.set("Root", cat1);
+
+        let mut doc2 = Document::with_version("1.5");
+        let pages2_id = doc2.new_object_id();
+        let p_land = doc2.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages2_id,
+            "MediaBox" => vec![0.into(), 0.into(), 842.into(), 595.into()],
+        });
+        let p_tabloid_inherited = doc2.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages2_id,
+        });
+        doc2.objects.insert(
+            pages2_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![p_land.into(), p_tabloid_inherited.into()],
+                "Count" => 2,
+                "MediaBox" => vec![0.into(), 0.into(), 792.into(), 1224.into()],
+            }),
+        );
+        let cat2 = doc2.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages2_id });
+        doc2.trailer.set("Root", cat2);
+
+        let (mut merged, total) = merge_documents(vec![
+            ("Sizes1.pdf".to_string(), doc1),
+            ("Sizes2.pdf".to_string(), doc2),
+        ])
+        .expect("merge mixed sizes");
+        assert_eq!(total, 4);
+
+        let mut buf = Vec::new();
+        merged.save_to(&mut buf).expect("save merged");
+        let reopened = Document::load_mem(&buf).expect("reload merged");
+        let pages = reopened.get_pages();
+        let boxes: Vec<Vec<i64>> = (1u32..=4)
+            .map(|n| {
+                reopened
+                    .get_dictionary(pages[&n])
+                    .unwrap()
+                    .get(b"MediaBox")
+                    .expect("MediaBox")
+                    .as_array()
+                    .expect("MediaBox array")
+                    .iter()
+                    .map(|o| o.as_i64().expect("coord"))
+                    .collect()
+            })
+            .collect();
+        assert_eq!(
+            boxes,
+            vec![
+                vec![0, 0, 595, 842],
+                vec![0, 0, 612, 792],
+                vec![0, 0, 842, 595],
+                vec![0, 0, 792, 1224],
+            ]
+        );
+    }
+
+    #[test]
+    fn test_merge_large_document_set_and_input_immutability() {
+        let dir = tempfile::Builder::new()
+            .prefix("litemerge_large_test_")
+            .tempdir()
+            .expect("create temp dir");
+
+        let mut paths = Vec::new();
+        for doc_num in 1..=25u32 {
+            let mut doc = Document::with_version("1.5");
+            let pages_id = doc.new_object_id();
+            let font_id = doc.add_object(dictionary! {
+                "Type" => "Font",
+                "Subtype" => "Type1",
+                "BaseFont" => "Helvetica",
+            });
+            let resources_id = doc.add_object(dictionary! {
+                "Font" => dictionary! { "F1" => font_id },
+            });
+            let mut page_ids = Vec::new();
+            for page_num in 1..=4u32 {
+                let marker = format!("DOC_{doc_num:02}_PAGE_{page_num}");
+                let content = Content {
+                    operations: vec![
+                        Operation::new("BT", vec![]),
+                        Operation::new("Tf", vec!["F1".into(), 14.into()]),
+                        Operation::new("Td", vec![50.into(), 700.into()]),
+                        Operation::new("Tj", vec![Object::string_literal(marker)]),
+                        Operation::new("ET", vec![]),
+                    ],
+                };
+                let cid = doc.add_object(Stream::new(dictionary! {}, content.encode().unwrap()));
+                let pid = doc.add_object(dictionary! {
+                    "Type" => "Page",
+                    "Parent" => pages_id,
+                    "Contents" => cid,
+                    "Resources" => resources_id,
+                    "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+                });
+                page_ids.push(pid);
+            }
+            doc.objects.insert(
+                pages_id,
+                Object::Dictionary(dictionary! {
+                    "Type" => "Pages",
+                    "Kids" => page_ids.iter().map(|id| (*id).into()).collect::<Vec<Object>>(),
+                    "Count" => 4,
+                }),
+            );
+            let outlines_id = doc.new_object_id();
+            let bm_id = doc.add_object(dictionary! {
+                "Title" => Object::string_literal(format!("Bookmark {doc_num}")),
+                "Parent" => outlines_id,
+                "Dest" => vec![page_ids[0].into(), Object::Name(b"Fit".to_vec())],
+            });
+            doc.objects.insert(
+                outlines_id,
+                Object::Dictionary(dictionary! {
+                    "Type" => "Outlines",
+                    "First" => bm_id,
+                    "Last" => bm_id,
+                    "Count" => 1,
+                }),
+            );
+            let cat_id = doc.add_object(dictionary! {
+                "Type" => "Catalog",
+                "Pages" => pages_id,
+                "Outlines" => outlines_id,
+            });
+            doc.trailer.set("Root", cat_id);
+
+            let path = dir.path().join(format!("doc_{doc_num:02}.pdf"));
+            doc.save(&path).expect("save doc");
+            paths.push(path);
+        }
+
+        let first_before = std::fs::read(&paths[0]).expect("read first");
+        let last_before = std::fs::read(&paths[24]).expect("read last");
+        let out = dir.path().join("merged_100.pdf");
+
+        let (total_pages, file_size) =
+            merge_pdf_files(&paths, &out, |_, _, _| {}).expect("merge 25x4 pdfs");
+        assert_eq!(total_pages, 100);
+        assert!(file_size > 0);
+
+        let reopened = Document::load(&out).expect("reload large merged pdf");
+        assert_eq!(reopened.get_pages().len(), 100);
+
+        let t1 = reopened.extract_text(&[1]).unwrap_or_default();
+        let t50 = reopened.extract_text(&[50]).unwrap_or_default();
+        let t100 = reopened.extract_text(&[100]).unwrap_or_default();
+        assert!(t1.contains("DOC_01_PAGE_1"), "page 1 was: {t1}");
+        assert!(t50.contains("DOC_13_PAGE_2"), "page 50 was: {t50}");
+        assert!(t100.contains("DOC_25_PAGE_4"), "page 100 was: {t100}");
+
+        let outlines_id = reopened
+            .catalog()
+            .expect("catalog")
+            .get(b"Outlines")
+            .expect("Outlines")
+            .as_reference()
+            .expect("Outlines ref");
+        let top = outline_children_ids(&reopened, outlines_id);
+        assert_eq!(top.len(), 25, "expected 25 top-level document bookmarks");
+
+        assert_eq!(
+            std::fs::read(&paths[0]).expect("re-read first"),
+            first_before
+        );
+        assert_eq!(
+            std::fs::read(&paths[24]).expect("re-read last"),
+            last_before
+        );
     }
 }
