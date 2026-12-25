@@ -6,21 +6,21 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut res = winresource::WindowsResource::new();
         res.set_icon("assets/icon.ico")
-            .set("ProductName", "LiteMerge")
-            .set("FileDescription", "LiteMerge - Precision in Every Merge (PDF & PPTX Merger)")
-            .set("OriginalFilename", "LiteMerge.exe")
-            .set("InternalName", "LiteMerge")
-            .set("CompanyName", "LiteMerge")
+            .set("ProductName", "DeckBind")
+            .set("FileDescription", "DeckBind - Precision in Every Merge (PDF & PPTX Merger)")
+            .set("OriginalFilename", "DeckBind.exe")
+            .set("InternalName", "DeckBind")
+            .set("CompanyName", "DeckBind")
             .set_manifest(
                 r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <assemblyIdentity
     version="1.1.0.0"
     processorArchitecture="amd64"
-    name="LiteMerge.App"
+    name="DeckBind.App"
     type="win32"
   />
-  <description>LiteMerge - Precision in Every Merge (PDF &amp; PPTX Merger)</description>
+  <description>DeckBind - Precision in Every Merge (PDF &amp; PPTX Merger)</description>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
       <requestedPrivileges>
