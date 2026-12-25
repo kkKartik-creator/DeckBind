@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod converter;
 mod files;
 mod libreoffice;
 mod merger;
@@ -9,7 +10,7 @@ use eframe::egui;
 
 fn main() -> eframe::Result {
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("LiteMerge - PDF & PPT Merger")
+        .with_title("LiteMerge - PDF & PPTX Merger")
         .with_inner_size([640.0, 700.0])
         .with_min_inner_size([500.0, 540.0])
         .with_drag_and_drop(true);
