@@ -1,7 +1,8 @@
 use crate::files::{
-    self, FileInfo, MergeSummary, parse_file_info, pick_input_files, pick_save_location,
+    self, FileInfo, MergeSummary, PipelineError, parse_file_info, pick_input_files,
+    pick_save_location,
 };
-use crate::libreoffice::{LibreOfficeStatus, check_libreoffice};
+use crate::libreoffice::find_libreoffice_executable;
 use eframe::egui::{
     self, Align, Color32, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, Vec2,
 };
@@ -9,17 +10,18 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 
 enum WorkerEvent {
-    LibreOfficeChecked(LibreOfficeStatus),
     FilesPicked(Vec<FileInfo>),
     OutputPicked(Option<PathBuf>),
     MergeProgress { progress: f32, step: String },
-    MergeFinished(Result<MergeSummary, String>),
+    MergeFinished(Result<MergeSummary, PipelineError>),
 }
 
-enum LoCheckState {
-    Checking,
-    Ready(LibreOfficeStatus),
-    Unavailable,
+enum EngineStatus {
+    Ready,
+    Converting,
+    Success,
+    Failed,
+    UnsupportedFormat,
 }
 
 enum StatusBanner {
@@ -172,7 +174,8 @@ fn path_key(path: &Path) -> String {
 
 pub struct LiteMergeApp {
     dark_mode: bool,
-    lo_status: LoCheckState,
+    engine_status: EngineStatus,
+    has_legacy_ppt_fallback: bool,
     files: Vec<FileInfo>,
     output_path_str: String,
     is_merging: bool,
@@ -190,19 +193,13 @@ impl LiteMergeApp {
         apply_theme(&cc.egui_ctx, dark_mode);
 
         let (tx, rx) = mpsc::channel();
-
-        // Check LibreOffice in background so the window opens immediately
-        let lo_tx = tx.clone();
-        let lo_ctx = cc.egui_ctx.clone();
-        std::thread::spawn(move || {
-            let status = check_libreoffice();
-            let _ = lo_tx.send(WorkerEvent::LibreOfficeChecked(status));
-            lo_ctx.request_repaint();
-        });
+        // Pure filesystem check (no subprocess) solely for optional legacy .ppt fallback
+        let has_legacy_ppt_fallback = find_libreoffice_executable().is_some();
 
         Self {
             dark_mode,
-            lo_status: LoCheckState::Checking,
+            engine_status: EngineStatus::Ready,
+            has_legacy_ppt_fallback,
             files: Vec::new(),
             output_path_str: String::new(),
             is_merging: false,
@@ -215,20 +212,9 @@ impl LiteMergeApp {
         }
     }
 
-    fn is_lo_available(&self) -> bool {
-        matches!(self.lo_status, LoCheckState::Ready(_))
-    }
-
     fn poll_events(&mut self) {
         while let Ok(event) = self.rx.try_recv() {
             match event {
-                WorkerEvent::LibreOfficeChecked(status) => {
-                    self.lo_status = if status.is_available {
-                        LoCheckState::Ready(status)
-                    } else {
-                        LoCheckState::Unavailable
-                    };
-                }
                 WorkerEvent::FilesPicked(picked) => {
                     self.dialog_busy = false;
                     self.add_files(picked, 0);
@@ -248,19 +234,35 @@ impl LiteMergeApp {
                     self.is_merging = false;
                     match result {
                         Ok(summary) => {
+                            self.engine_status = EngineStatus::Success;
                             self.progress = 1.0;
-                            self.progress_step = "Merge complete!".to_string();
+                            self.progress_step = "Conversion successful!".to_string();
                             let count = self.files.len();
                             let plural = if count == 1 { "" } else { "s" };
+                            let mut detail = format!("Saved to: {}", summary.output_path.display());
+                            if !summary.warnings.is_empty() {
+                                detail.push_str(&format!(
+                                    "\nNotes ({}): {}",
+                                    summary.warnings.len(),
+                                    summary.warnings[0]
+                                ));
+                            }
                             self.banner = Some(StatusBanner::Success {
                                 title: format!(
                                     "Merged {count} document{plural} ({} pages, {})",
                                     summary.total_pages, summary.file_size_formatted
                                 ),
-                                detail: format!("Saved to: {}", summary.output_path.display()),
+                                detail,
                             });
                         }
-                        Err(err) => {
+                        Err(PipelineError::UnsupportedFormat(err)) => {
+                            self.engine_status = EngineStatus::UnsupportedFormat;
+                            self.progress = 0.0;
+                            self.progress_step.clear();
+                            self.banner = Some(StatusBanner::Error { message: err });
+                        }
+                        Err(PipelineError::Failed(err)) => {
+                            self.engine_status = EngineStatus::Failed;
                             self.progress = 0.0;
                             self.progress_step.clear();
                             self.banner = Some(StatusBanner::Error { message: err });
@@ -273,13 +275,17 @@ impl LiteMergeApp {
 
     fn add_files(&mut self, incoming: Vec<FileInfo>, rejected_count: usize) {
         let mut added = 0usize;
-        let mut has_ppt_without_lo = false;
+        let mut has_legacy_ppt_without_fallback = false;
 
         for info in incoming {
             let key = path_key(&info.path);
-            if !self.files.iter().any(|existing| path_key(&existing.path) == key) {
-                if info.is_presentation && !self.is_lo_available() {
-                    has_ppt_without_lo = true;
+            if !self
+                .files
+                .iter()
+                .any(|existing| path_key(&existing.path) == key)
+            {
+                if info.is_legacy_ppt() && !self.has_legacy_ppt_fallback {
+                    has_legacy_ppt_without_fallback = true;
                 }
                 self.files.push(info);
                 added += 1;
@@ -288,6 +294,7 @@ impl LiteMergeApp {
 
         if added > 0 {
             self.banner = None;
+            self.engine_status = EngineStatus::Ready;
             if self.output_path_str.trim().is_empty() {
                 if let Some(first) = self.files.first() {
                     if let Some(parent) = first.path.parent() {
@@ -299,14 +306,16 @@ impl LiteMergeApp {
                 }
             }
 
-            if has_ppt_without_lo {
+            if has_legacy_ppt_without_fallback {
+                self.engine_status = EngineStatus::UnsupportedFormat;
                 self.banner = Some(StatusBanner::Error {
-                    message: "One or more presentation files (.ppt, .pptx) were added, but LibreOffice was not detected. Install LibreOffice or remove presentation files before merging.".to_string(),
+                    message: "Legacy .ppt files are not supported by the native PPTX engine. Save them as .pptx (or install LibreOffice for optional legacy .ppt fallback).".to_string(),
                 });
             }
         } else if rejected_count > 0 {
+            self.engine_status = EngineStatus::UnsupportedFormat;
             self.banner = Some(StatusBanner::Error {
-                message: "Only .pdf, .ppt, and .pptx files are supported.".to_string(),
+                message: "Only .pdf and .pptx files are natively supported (legacy .ppt requires optional LibreOffice fallback or saving as .pptx).".to_string(),
             });
         }
     }
@@ -358,14 +367,16 @@ impl LiteMergeApp {
             });
             return;
         }
-        if self.files.iter().any(|f| f.is_presentation) && !self.is_lo_available() {
+        if self.files.iter().any(|f| f.is_legacy_ppt()) && !self.has_legacy_ppt_fallback {
+            self.engine_status = EngineStatus::UnsupportedFormat;
             self.banner = Some(StatusBanner::Error {
-                message: "One or more PowerPoint presentations are in the list, but LibreOffice is not installed. Install LibreOffice or remove presentation files before merging.".to_string(),
+                message: "Legacy .ppt files are not supported by the native PPTX engine. Save them as .pptx (or install LibreOffice for optional legacy .ppt fallback).".to_string(),
             });
             return;
         }
 
         self.is_merging = true;
+        self.engine_status = EngineStatus::Converting;
         self.banner = None;
         self.progress = 0.0;
         self.progress_step = "Initializing merger...".to_string();
@@ -417,7 +428,7 @@ impl LiteMergeApp {
                                 .color(p.text_primary),
                         );
                         ui.label(
-                            RichText::new("Lightweight PDF & PPT Merger")
+                            RichText::new("Lightweight PDF & PPTX Merger")
                                 .size(11.0)
                                 .color(p.text_muted),
                         );
@@ -447,32 +458,46 @@ impl LiteMergeApp {
 
                         ui.add_space(6.0);
 
-                        // LibreOffice status pill
-                        let (label, bg, border, fg, tooltip) = match &self.lo_status {
-                            LoCheckState::Checking => (
-                                "Checking...",
-                                p.bg_card_hover,
-                                p.border,
-                                p.text_muted,
-                                "Checking for LibreOffice installation...".to_string(),
-                            ),
-                            LoCheckState::Ready(info) => (
-                                "LibreOffice Ready",
+                        // Native PPTX engine status pill
+                        let (label, bg, border, fg, tooltip) = match self.engine_status {
+                            EngineStatus::Ready => (
+                                "Native PPTX Engine Ready",
                                 p.success_bg,
                                 p.success_border,
                                 p.success_text,
-                                format!(
-                                    "Detected: {}\nPath: {}\nPPT/PPTX conversion is enabled.",
-                                    info.version.as_deref().unwrap_or("LibreOffice"),
-                                    info.path.as_deref().unwrap_or("Unknown")
-                                ),
+                                if self.has_legacy_ppt_fallback {
+                                    "Built-in pure-Rust PPTX-to-PDF engine (office2pdf) is ready offline.\nNo LibreOffice required for .pptx. Optional LibreOffice fallback detected for legacy .ppt."
+                                } else {
+                                    "Built-in pure-Rust PPTX-to-PDF engine (office2pdf) is ready offline.\nNo LibreOffice or Microsoft Office required for .pptx."
+                                },
                             ),
-                            LoCheckState::Unavailable => (
-                                "PDF Only Mode",
+                            EngineStatus::Converting => (
+                                "Converting...",
+                                p.drop_hover_bg,
+                                p.primary,
+                                p.primary,
+                                "Converting and merging documents locally...",
+                            ),
+                            EngineStatus::Success => (
+                                "Conversion Successful",
+                                p.success_bg,
+                                p.success_border,
+                                p.success_text,
+                                "Last conversion and merge completed successfully.",
+                            ),
+                            EngineStatus::Failed => (
+                                "Conversion Failed",
+                                p.error_bg,
+                                p.error_border,
+                                p.error_text,
+                                "Last conversion failed. See the error banner below for details.",
+                            ),
+                            EngineStatus::UnsupportedFormat => (
+                                "Unsupported Format",
                                 p.warning_bg,
                                 p.warning_border,
                                 p.warning_text,
-                                "LibreOffice was not detected. PowerPoint files (.ppt, .pptx) require LibreOffice. Direct PDF merging works without it.".to_string(),
+                                "Only .pdf and .pptx files are natively supported (legacy .ppt requires optional LibreOffice fallback or saving as .pptx).",
                             ),
                         };
 
@@ -493,9 +518,7 @@ impl LiteMergeApp {
 
     fn render_footer(&mut self, ui: &mut egui::Ui, p: ThemePalette) {
         let count = self.files.len();
-        let can_merge = !self.is_merging
-            && count >= 1
-            && !self.output_path_str.trim().is_empty();
+        let can_merge = !self.is_merging && count >= 1 && !self.output_path_str.trim().is_empty();
 
         let btn_text = if self.is_merging {
             "Merging...".to_string()
@@ -548,7 +571,10 @@ impl LiteMergeApp {
 
         Frame::NONE
             .fill(fill)
-            .stroke(Stroke::new(if is_hovering_files { 2.0 } else { 1.5 }, border_color))
+            .stroke(Stroke::new(
+                if is_hovering_files { 2.0 } else { 1.5 },
+                border_color,
+            ))
             .corner_radius(10)
             .inner_margin(Margin::symmetric(16, 16))
             .show(ui, |ui| {
@@ -556,22 +582,21 @@ impl LiteMergeApp {
                     let prompt = if is_hovering_files {
                         "Release to add files"
                     } else {
-                        "Drag & drop PDF, PPT, or PPTX files here"
+                        "Drag & drop PDF or PPTX files here"
                     };
-                    ui.label(
-                        RichText::new(prompt)
-                            .size(13.5)
-                            .strong()
-                            .color(if is_hovering_files {
-                                p.primary
-                            } else {
-                                p.text_primary
-                            }),
-                    );
+                    ui.label(RichText::new(prompt).size(13.5).strong().color(
+                        if is_hovering_files {
+                            p.primary
+                        } else {
+                            p.text_primary
+                        },
+                    ));
                     ui.add_space(6.0);
 
                     let browse_btn = egui::Button::new(
-                        RichText::new("Browse Files").size(12.5).color(p.text_primary),
+                        RichText::new("Browse Files")
+                            .size(12.5)
+                            .color(p.text_primary),
                     )
                     .fill(p.bg_card_hover)
                     .stroke(Stroke::new(1.0, p.border))
@@ -587,11 +612,11 @@ impl LiteMergeApp {
 
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
-                        let total_width = 148.0;
+                        let total_width = 112.0;
                         let pad = ((ui.available_width() - total_width) * 0.5).max(0.0);
                         ui.add_space(pad);
                         ui.label(RichText::new("Supports").size(11.0).color(p.text_muted));
-                        for tag in [".PDF", ".PPT", ".PPTX"] {
+                        for tag in [".PDF", ".PPTX"] {
                             Frame::NONE
                                 .fill(p.bg_primary)
                                 .stroke(Stroke::new(1.0, p.border))
@@ -639,15 +664,15 @@ impl LiteMergeApp {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if count > 0 {
                     let clear_btn = egui::Button::new(
-                        RichText::new("Clear All").size(11.5).color(p.text_secondary),
+                        RichText::new("Clear All")
+                            .size(11.5)
+                            .color(p.text_secondary),
                     )
                     .frame(false);
-                    if ui
-                        .add_enabled(!self.is_merging, clear_btn)
-                        .clicked()
-                    {
+                    if ui.add_enabled(!self.is_merging, clear_btn).clicked() {
                         self.files.clear();
                         self.banner = None;
+                        self.engine_status = EngineStatus::Ready;
                         self.progress = 0.0;
                         self.progress_step.clear();
                     }
@@ -657,7 +682,7 @@ impl LiteMergeApp {
 
         ui.add_space(4.0);
 
-        let lo_available = self.is_lo_available();
+        let has_legacy_ppt_fallback = self.has_legacy_ppt_fallback;
         let mut swap_action: Option<(usize, usize)> = None;
         let mut remove_idx: Option<usize> = None;
 
@@ -827,11 +852,11 @@ impl LiteMergeApp {
                                                                             .size(11.0)
                                                                             .color(p.text_muted),
                                                                         );
-                                                                        if file.is_presentation
-                                                                            && !lo_available
+                                                                        if file.is_legacy_ppt()
+                                                                            && !has_legacy_ppt_fallback
                                                                         {
                                                                             ui.label(
-                                                                                RichText::new("(Needs LibreOffice)")
+                                                                                RichText::new("(Legacy .ppt: save as .pptx)")
                                                                                     .size(11.0)
                                                                                     .strong()
                                                                                     .color(p.warning_text),
@@ -976,10 +1001,9 @@ impl LiteMergeApp {
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
-                            let close_btn = egui::Button::new(
-                                RichText::new("×").size(15.0).color(fg),
-                            )
-                            .frame(false);
+                            let close_btn =
+                                egui::Button::new(RichText::new("×").size(15.0).color(fg))
+                                    .frame(false);
                             if ui.add(close_btn).clicked() {
                                 dismiss = true;
                             }
@@ -988,10 +1012,8 @@ impl LiteMergeApp {
                                 ui.spacing_mut().item_spacing.y = 2.0;
                                 ui.label(RichText::new(title).size(12.5).strong().color(fg));
                                 ui.add(
-                                    egui::Label::new(
-                                        RichText::new(detail).size(11.5).color(fg),
-                                    )
-                                    .wrap(),
+                                    egui::Label::new(RichText::new(detail).size(11.5).color(fg))
+                                        .wrap(),
                                 );
                             });
                         });
