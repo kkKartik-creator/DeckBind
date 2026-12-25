@@ -1,8 +1,8 @@
-use super::LiteMergeApp;
+use super::DeckBindApp;
 use crate::theme::{AppearanceMode, FONT_BODY, FONT_META, RADIUS_LG, RADIUS_SM};
 use eframe::egui::{self, Align, Color32, Frame, Layout, Margin, RichText, Stroke, Vec2};
 
-impl LiteMergeApp {
+impl DeckBindApp {
     pub(super) fn render_settings_view(&mut self, ui: &mut egui::Ui) {
         let p = self.palette;
         let mut next_appearance: Option<AppearanceMode> = None;
@@ -25,7 +25,7 @@ impl LiteMergeApp {
                         .color(p.text_primary),
                 );
                 ui.label(
-                    RichText::new("Choose the visual theme for the LiteMerge workspace.")
+                    RichText::new("Choose the visual theme for the DeckBind workspace.")
                         .size(FONT_META)
                         .color(p.text_secondary),
                 );
