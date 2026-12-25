@@ -183,10 +183,10 @@ fn count_pptx_slides_from_zip(data: &[u8]) -> Option<u32> {
         if name_end > cd_end {
             break;
         }
-        if let Ok(name) = std::str::from_utf8(&data[name_start..name_end]) {
-            if is_pptx_slide_entry(name) {
-                slides += 1;
-            }
+        if let Ok(name) = std::str::from_utf8(&data[name_start..name_end])
+            && is_pptx_slide_entry(name)
+        {
+            slides += 1;
         }
 
         pos = name_end.checked_add(extra_len)?.checked_add(comment_len)?;
@@ -271,7 +271,7 @@ pub fn open_file_in_os(path: &Path) -> Result<(), String> {
             .arg(path)
             .spawn()
             .map_err(|e| format!("Failed to open '{}': {e}", path.display()))?;
-        return Ok(());
+        Ok(())
     }
 
     #[cfg(not(windows))]
@@ -311,7 +311,7 @@ pub fn open_containing_folder(path: &Path) -> Result<(), String> {
         }
         cmd.spawn()
             .map_err(|e| format!("Failed to open folder '{}': {e}", target.display()))?;
-        return Ok(());
+        Ok(())
     }
 
     #[cfg(not(windows))]
@@ -338,10 +338,10 @@ fn normalized_path_for_compare(path: &Path) -> PathBuf {
     if let Ok(canon) = path.canonicalize() {
         return canon;
     }
-    if let (Some(parent), Some(file_name)) = (path.parent(), path.file_name()) {
-        if let Ok(parent_canon) = parent.canonicalize() {
-            return parent_canon.join(file_name);
-        }
+    if let (Some(parent), Some(file_name)) = (path.parent(), path.file_name())
+        && let Ok(parent_canon) = parent.canonicalize()
+    {
+        return parent_canon.join(file_name);
     }
     path.to_path_buf()
 }
@@ -592,6 +592,7 @@ mod tests {
         );
         assert_eq!(compose_output_path(dir, "résumé"), dir.join("résumé.pdf"));
         assert_eq!(compose_output_path(dir, "report"), dir.join("report.pdf"));
+        assert_eq!(compose_output_path(dir, "a"), dir.join("a.pdf"));
     }
 
     #[test]
