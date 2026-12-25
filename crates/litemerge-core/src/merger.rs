@@ -1,8 +1,35 @@
+use crate::page_range::parse_page_range;
 use lopdf::{Dictionary, Document, Error, Object, ObjectId, StringFormat};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const MAX_TREE_DEPTH: usize = 64;
+
+#[derive(Debug)]
+pub enum MergeError {
+    Cancelled,
+    Failed(String),
+}
+
+impl std::fmt::Display for MergeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Cancelled => f.write_str("Merge cancelled."),
+            Self::Failed(msg) => f.write_str(msg),
+        }
+    }
+}
+
+pub struct MergeInput {
+    pub title: String,
+    pub doc: Document,
+    pub page_range: Option<String>,
+}
+
+fn is_cancelled(cancel_flag: Option<&AtomicBool>) -> bool {
+    cancel_flag.is_some_and(|flag| flag.load(Ordering::Relaxed))
+}
 
 /// Resolves inherited page attributes like MediaBox, CropBox, Resources, and Rotate.
 fn inherited_page_attribute(
@@ -263,7 +290,115 @@ struct SourceOutline {
     top_children: Vec<ObjectId>,
 }
 
-fn extract_outline_children(doc: &Document, catalog: &Dictionary) -> Option<SourceOutline> {
+fn outline_direct_target_page(doc: &Document, dict: &Dictionary) -> Option<ObjectId> {
+    let dest = if let Ok(d) = dict.get(b"Dest") {
+        doc.dereference(d).ok()?.1
+    } else {
+        let a = dict.get_deref(b"A", doc).ok()?.as_dict().ok()?;
+        if !matches!(a.get(b"S"), Ok(Object::Name(n)) if n == b"GoTo") {
+            return None;
+        }
+        doc.dereference(a.get(b"D").ok()?).ok()?.1
+    };
+    dest.as_array().ok()?.first()?.as_reference().ok()
+}
+
+/// Recursively collects outline items whose direct target page is not excluded,
+/// promoting surviving children if a parent item pointed to an excluded page.
+fn collect_kept_outline_items(
+    doc: &mut Document,
+    first_id: ObjectId,
+    kept_pages: &HashSet<ObjectId>,
+    visited: &mut HashSet<ObjectId>,
+    depth: usize,
+) -> Vec<ObjectId> {
+    if depth >= MAX_TREE_DEPTH {
+        return Vec::new();
+    }
+
+    let mut siblings = Vec::new();
+    let mut cur = Some(first_id);
+    while let Some(cid) = cur {
+        if !visited.insert(cid) {
+            break;
+        }
+        let next = doc
+            .get_dictionary(cid)
+            .ok()
+            .and_then(|d| d.get(b"Next").ok())
+            .and_then(|o| o.as_reference().ok());
+        siblings.push(cid);
+        cur = next;
+    }
+
+    let mut kept_siblings = Vec::new();
+    for cid in siblings {
+        let (target_excluded, child_first) = {
+            let Ok(dict) = doc.get_dictionary(cid) else {
+                continue;
+            };
+            let target_excluded =
+                outline_direct_target_page(doc, dict).is_some_and(|pid| !kept_pages.contains(&pid));
+            let child_first = dict.get(b"First").and_then(Object::as_reference).ok();
+            (target_excluded, child_first)
+        };
+
+        let kept_children = child_first
+            .map(|fid| collect_kept_outline_items(doc, fid, kept_pages, visited, depth + 1))
+            .unwrap_or_default();
+
+        if target_excluded {
+            kept_siblings.extend(kept_children);
+            continue;
+        }
+
+        relink_outline_children(doc, cid, &kept_children);
+        kept_siblings.push(cid);
+    }
+
+    kept_siblings
+}
+
+fn relink_outline_children(doc: &mut Document, parent_id: ObjectId, children: &[ObjectId]) {
+    for i in 0..children.len() {
+        let cid = children[i];
+        if let Ok(dict) = doc.get_dictionary_mut(cid) {
+            dict.set("Parent", parent_id);
+            if i > 0 {
+                dict.set("Prev", children[i - 1]);
+            } else {
+                dict.remove(b"Prev");
+            }
+            if i + 1 < children.len() {
+                dict.set("Next", children[i + 1]);
+            } else {
+                dict.remove(b"Next");
+            }
+        }
+    }
+
+    let visible_count: i64 = children
+        .iter()
+        .map(|&cid| count_outline_subtree(doc, cid, &mut HashSet::new()))
+        .sum();
+    if let Ok(parent_dict) = doc.get_dictionary_mut(parent_id) {
+        if let (Some(&first), Some(&last)) = (children.first(), children.last()) {
+            parent_dict.set("First", first);
+            parent_dict.set("Last", last);
+            parent_dict.set("Count", visible_count);
+        } else {
+            parent_dict.remove(b"First");
+            parent_dict.remove(b"Last");
+            parent_dict.remove(b"Count");
+        }
+    }
+}
+
+fn extract_outline_children(
+    doc: &mut Document,
+    catalog: &Dictionary,
+    kept_pages: Option<&HashSet<ObjectId>>,
+) -> Option<SourceOutline> {
     let outlines_obj = catalog.get(b"Outlines").ok()?;
     let (old_root_id, root_dict) = match outlines_obj {
         Object::Reference(id) => (Some(*id), doc.get_dictionary(*id).ok()?),
@@ -275,26 +410,50 @@ fn extract_outline_children(doc: &Document, catalog: &Dictionary) -> Option<Sour
         .get(b"First")
         .and_then(Object::as_reference)
         .ok()?;
-    let mut top_children = Vec::new();
-    let mut cur = Some(first);
-    let mut sib_visited = HashSet::new();
-    let mut all_visited = HashSet::new();
-    let mut visible_count = 0i64;
 
-    while let Some(cid) = cur {
-        if !sib_visited.insert(cid) {
-            break;
+    let top_children = if let Some(kept) = kept_pages {
+        let kept_top = collect_kept_outline_items(doc, first, kept, &mut HashSet::new(), 0);
+        for i in 0..kept_top.len() {
+            if let Ok(dict) = doc.get_dictionary_mut(kept_top[i]) {
+                if i > 0 {
+                    dict.set("Prev", kept_top[i - 1]);
+                } else {
+                    dict.remove(b"Prev");
+                }
+                if i + 1 < kept_top.len() {
+                    dict.set("Next", kept_top[i + 1]);
+                } else {
+                    dict.remove(b"Next");
+                }
+            }
         }
-        top_children.push(cid);
-        visible_count += count_outline_subtree(doc, cid, &mut all_visited);
-        cur = doc
-            .get_dictionary(cid)
-            .ok()
-            .and_then(|d| d.get(b"Next").ok())
-            .and_then(|o| o.as_reference().ok());
-    }
+        kept_top
+    } else {
+        let mut list = Vec::new();
+        let mut cur = Some(first);
+        let mut sib_visited = HashSet::new();
+        while let Some(cid) = cur {
+            if !sib_visited.insert(cid) {
+                break;
+            }
+            list.push(cid);
+            cur = doc
+                .get_dictionary(cid)
+                .ok()
+                .and_then(|d| d.get(b"Next").ok())
+                .and_then(|o| o.as_reference().ok());
+        }
+        list
+    };
 
+    let first = *top_children.first()?;
     let last = *top_children.last()?;
+    let mut all_visited = HashSet::new();
+    let visible_count: i64 = top_children
+        .iter()
+        .map(|&cid| count_outline_subtree(doc, cid, &mut all_visited))
+        .sum();
+
     Some(SourceOutline {
         old_root_id,
         first,
@@ -373,6 +532,7 @@ fn collect_acroform(
     doc: &mut Document,
     catalog: &Dictionary,
     doc_idx: usize,
+    kept_pages: Option<&HashSet<ObjectId>>,
     used_field_names: &mut HashSet<Vec<u8>>,
     merged: &mut MergedAcroForm,
     discard_ids: &mut HashSet<ObjectId>,
@@ -428,6 +588,13 @@ fn collect_acroform(
             merged.fields.push(field_ref);
             continue;
         };
+        if let Some(kept) = kept_pages
+            && let Ok(field_dict) = doc.get_dictionary(fid)
+            && let Ok(page_ref) = field_dict.get(b"P").and_then(Object::as_reference)
+            && !kept.contains(&page_ref)
+        {
+            continue;
+        }
         if let Ok(field_dict) = doc.get_dictionary_mut(fid) {
             if let Ok(name_bytes) = field_dict.get(b"T").and_then(Object::as_str) {
                 let unique = disambiguate_bytes(name_bytes, doc_idx, used_field_names);
@@ -451,8 +618,26 @@ fn collect_acroform(
 /// 2. Internal links and named destinations (disambiguating colliding names),
 /// 3. AcroForm fields (disambiguating colliding root field names without merging values).
 pub fn merge_documents(documents: Vec<(String, Document)>) -> Result<(Document, u32), String> {
+    let inputs = documents
+        .into_iter()
+        .map(|(title, doc)| MergeInput {
+            title,
+            doc,
+            page_range: None,
+        })
+        .collect();
+    merge_documents_with_options(inputs, None).map_err(|e| e.to_string())
+}
+
+/// Merges loaded PDF documents with optional per-document page ranges and cooperative cancellation.
+pub fn merge_documents_with_options(
+    documents: Vec<MergeInput>,
+    cancel_flag: Option<&AtomicBool>,
+) -> Result<(Document, u32), MergeError> {
     if documents.is_empty() {
-        return Err("No documents provided to merge.".to_string());
+        return Err(MergeError::Failed(
+            "No documents provided to merge.".to_string(),
+        ));
     }
 
     let mut max_id = 1u32;
@@ -469,15 +654,38 @@ pub fn merge_documents(documents: Vec<(String, Document)>) -> Result<(Document, 
     let mut doc_outline_wrappers: Vec<(ObjectId, i64)> = Vec::new();
 
     // Collect pages, bookmarks, named destinations, and AcroForm fields per document
-    for (doc_idx, (title, mut doc)) in documents.into_iter().enumerate() {
-        if doc.is_encrypted() {
-            return Err(format!(
-                "'{title}' is encrypted or password-protected and cannot be merged. Remove the password and try again."
-            ));
+    for (doc_idx, input) in documents.into_iter().enumerate() {
+        if is_cancelled(cancel_flag) {
+            return Err(MergeError::Cancelled);
         }
 
-        let page_ids: Vec<ObjectId> = doc.get_pages().into_values().collect();
-        for &page_id in &page_ids {
+        let title = input.title;
+        let mut doc = input.doc;
+        if doc.is_encrypted() {
+            return Err(MergeError::Failed(format!(
+                "'{title}' is encrypted or password-protected and cannot be merged. Remove the password and try again."
+            )));
+        }
+
+        let orig_pages = doc.get_pages();
+        let selected_orig_ids: Vec<ObjectId> = match input.page_range.as_deref() {
+            Some(spec) if !spec.trim().is_empty() => {
+                let page_nums = parse_page_range(spec, orig_pages.len() as u32).map_err(|e| {
+                    MergeError::Failed(format!("Invalid page range for '{title}': {e}"))
+                })?;
+                page_nums
+                    .into_iter()
+                    .filter_map(|n| orig_pages.get(&n).copied())
+                    .collect()
+            }
+            _ => orig_pages.values().copied().collect(),
+        };
+        let is_filtered = input
+            .page_range
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty());
+
+        for &page_id in &selected_orig_ids {
             if let Ok(materialized) = materialize_page_attributes(&doc, page_id) {
                 doc.objects
                     .insert(page_id, Object::Dictionary(materialized));
@@ -485,13 +693,31 @@ pub fn merge_documents(documents: Vec<(String, Document)>) -> Result<(Document, 
         }
 
         // Renumber objects so IDs never collide across source documents
-        doc.renumber_objects_with(max_id);
+        let id_offset = max_id;
+        doc.renumber_objects_with(id_offset);
         max_id = doc.max_id + 1;
 
-        let pages = doc.get_pages();
-        let mut first_page_obj = None;
+        let pages_after = doc.get_pages();
+        let orig_num_by_id: HashMap<ObjectId, u32> =
+            orig_pages.iter().map(|(&num, &oid)| (oid, num)).collect();
+        let selected_ids: Vec<ObjectId> = if is_filtered {
+            selected_orig_ids
+                .iter()
+                .filter_map(|oid| {
+                    orig_num_by_id
+                        .get(oid)
+                        .and_then(|n| pages_after.get(n))
+                        .copied()
+                })
+                .collect()
+        } else {
+            pages_after.values().copied().collect()
+        };
+        let kept_pages: Option<HashSet<ObjectId>> =
+            is_filtered.then(|| selected_ids.iter().copied().collect());
 
-        for &obj_id in pages.values() {
+        let mut first_page_obj = None;
+        for &obj_id in &selected_ids {
             if first_page_obj.is_none() {
                 first_page_obj = Some(obj_id);
             }
@@ -554,7 +780,8 @@ pub fn merge_documents(documents: Vec<(String, Document)>) -> Result<(Document, 
 
         let mut wrapper_subtree_count = 1i64;
         if let Some(catalog) = &catalog_opt
-            && let Some(src_outline) = extract_outline_children(&doc, catalog)
+            && let Some(src_outline) =
+                extract_outline_children(&mut doc, catalog, kept_pages.as_ref())
         {
             if let Some(old_root) = src_outline.old_root_id {
                 discard_ids.insert(old_root);
@@ -580,6 +807,7 @@ pub fn merge_documents(documents: Vec<(String, Document)>) -> Result<(Document, 
                 &mut doc,
                 catalog,
                 doc_idx,
+                kept_pages.as_ref(),
                 &mut used_field_names,
                 &mut merged_acroform,
                 &mut discard_ids,
@@ -601,7 +829,9 @@ pub fn merge_documents(documents: Vec<(String, Document)>) -> Result<(Document, 
     }
 
     if ordered_pages.is_empty() {
-        return Err("The provided documents do not contain any valid pages.".to_string());
+        return Err(MergeError::Failed(
+            "The provided documents do not contain any valid pages.".to_string(),
+        ));
     }
 
     // Allocate consolidated root structures
@@ -726,19 +956,40 @@ pub fn merge_documents(documents: Vec<(String, Document)>) -> Result<(Document, 
 pub fn merge_pdf_files<F>(
     pdf_paths: &[PathBuf],
     output_path: &Path,
-    mut on_progress: F,
+    on_progress: F,
 ) -> Result<(u32, u64), String>
 where
     F: FnMut(usize, usize, &str),
 {
-    if pdf_paths.is_empty() {
-        return Err("No input PDF files provided.".to_string());
+    let inputs: Vec<(PathBuf, Option<String>)> =
+        pdf_paths.iter().map(|p| (p.clone(), None)).collect();
+    merge_pdf_files_with_options(&inputs, output_path, None, on_progress).map_err(|e| e.to_string())
+}
+
+/// Reads PDF files with optional page ranges and cooperative cancellation, merges, and saves.
+pub fn merge_pdf_files_with_options<F>(
+    inputs: &[(PathBuf, Option<String>)],
+    output_path: &Path,
+    cancel_flag: Option<&AtomicBool>,
+    mut on_progress: F,
+) -> Result<(u32, u64), MergeError>
+where
+    F: FnMut(usize, usize, &str),
+{
+    if inputs.is_empty() {
+        return Err(MergeError::Failed(
+            "No input PDF files provided.".to_string(),
+        ));
     }
 
-    let total = pdf_paths.len();
-    let mut loaded_docs: Vec<(String, Document)> = Vec::with_capacity(total);
+    let total = inputs.len();
+    let mut loaded_docs: Vec<MergeInput> = Vec::with_capacity(total);
 
-    for (index, path) in pdf_paths.iter().enumerate() {
+    for (index, (path, page_range)) in inputs.iter().enumerate() {
+        if is_cancelled(cancel_flag) {
+            return Err(MergeError::Cancelled);
+        }
+
         let file_name = path
             .file_name()
             .and_then(|s| s.to_str())
@@ -747,28 +998,43 @@ where
         on_progress(index, total, &format!("Reading {}...", file_name));
 
         if !path.exists() {
-            return Err(format!("File does not exist: {}", path.display()));
+            return Err(MergeError::Failed(format!(
+                "File does not exist: {}",
+                path.display()
+            )));
         }
 
         let doc = Document::load(path).map_err(|e| {
-            format!(
+            MergeError::Failed(format!(
                 "Failed to read PDF '{}': {}. The file may be invalid, password-protected, or corrupted.",
                 file_name, e
-            )
+            ))
         })?;
 
         if doc.is_encrypted() {
-            return Err(format!(
+            return Err(MergeError::Failed(format!(
                 "'{file_name}' is encrypted or password-protected and cannot be merged. Remove the password and try again."
-            ));
+            )));
         }
 
-        loaded_docs.push((file_name.to_string(), doc));
+        loaded_docs.push(MergeInput {
+            title: file_name.to_string(),
+            doc,
+            page_range: page_range.clone(),
+        });
+    }
+
+    if is_cancelled(cancel_flag) {
+        return Err(MergeError::Cancelled);
     }
 
     on_progress(total, total, "Combining pages...");
 
-    let (mut merged_doc, page_count) = merge_documents(loaded_docs)?;
+    let (mut merged_doc, page_count) = merge_documents_with_options(loaded_docs, cancel_flag)?;
+
+    if is_cancelled(cancel_flag) {
+        return Err(MergeError::Cancelled);
+    }
 
     on_progress(total, total, "Saving output PDF...");
 
@@ -778,20 +1044,20 @@ where
         && !parent.exists()
     {
         std::fs::create_dir_all(parent).map_err(|e| {
-            format!(
+            MergeError::Failed(format!(
                 "Failed to create output directory '{}': {}",
                 parent.display(),
                 e
-            )
+            ))
         })?;
     }
 
     merged_doc.save(output_path).map_err(|e| {
-        format!(
+        MergeError::Failed(format!(
             "Failed to save merged PDF to '{}': {}",
             output_path.display(),
             e
-        )
+        ))
     })?;
 
     let file_size = std::fs::metadata(output_path).map(|m| m.len()).unwrap_or(0);
@@ -1744,5 +2010,170 @@ mod tests {
             std::fs::read(&paths[24]).expect("re-read last"),
             last_before
         );
+    }
+
+    fn make_multi_page_pdf(prefix: &str, count: u32) -> (Document, Vec<ObjectId>, ObjectId) {
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let font_id = doc.add_object(dictionary! {
+            "Type" => "Font",
+            "Subtype" => "Type1",
+            "BaseFont" => "Helvetica",
+        });
+        let resources_id = doc.add_object(dictionary! {
+            "Font" => dictionary! { "F1" => font_id },
+        });
+        let mut page_ids = Vec::new();
+        for n in 1..=count {
+            let content = Content {
+                operations: vec![
+                    Operation::new("BT", vec![]),
+                    Operation::new("Tf", vec!["F1".into(), 18.into()]),
+                    Operation::new("Td", vec![50.into(), 700.into()]),
+                    Operation::new("Tj", vec![Object::string_literal(format!("{prefix}_P{n}"))]),
+                    Operation::new("ET", vec![]),
+                ],
+            };
+            let cid = doc.add_object(Stream::new(dictionary! {}, content.encode().unwrap()));
+            let pid = doc.add_object(dictionary! {
+                "Type" => "Page",
+                "Parent" => pages_id,
+                "Contents" => cid,
+                "Resources" => resources_id,
+                "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+            });
+            page_ids.push(pid);
+        }
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => page_ids.iter().map(|id| (*id).into()).collect::<Vec<Object>>(),
+                "Count" => count,
+            }),
+        );
+        let cat_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        doc.trailer.set("Root", cat_id);
+        (doc, page_ids, cat_id)
+    }
+
+    #[test]
+    fn test_merge_with_page_ranges() {
+        let (mut d1, p1_ids, cat1) = make_multi_page_pdf("A", 5);
+        // Add bookmark pointing to excluded page 3 with a child on kept page 5
+        let outlines1 = d1.new_object_id();
+        let bm_p3 = d1.new_object_id();
+        let bm_p5 = d1.new_object_id();
+        d1.objects.insert(
+            bm_p5,
+            Object::Dictionary(dictionary! {
+                "Title" => Object::string_literal("Keep P5"),
+                "Parent" => bm_p3,
+                "Dest" => vec![p1_ids[4].into(), Object::Name(b"Fit".to_vec())],
+            }),
+        );
+        d1.objects.insert(
+            bm_p3,
+            Object::Dictionary(dictionary! {
+                "Title" => Object::string_literal("Drop P3"),
+                "Parent" => outlines1,
+                "First" => bm_p5,
+                "Last" => bm_p5,
+                "Count" => 1,
+                "Dest" => vec![p1_ids[2].into(), Object::Name(b"Fit".to_vec())],
+            }),
+        );
+        d1.objects.insert(
+            outlines1,
+            Object::Dictionary(dictionary! {
+                "Type" => "Outlines",
+                "First" => bm_p3,
+                "Last" => bm_p3,
+                "Count" => 2,
+            }),
+        );
+        d1.get_dictionary_mut(cat1)
+            .unwrap()
+            .set("Outlines", outlines1);
+
+        let (d2, _, _) = make_multi_page_pdf("B", 3);
+
+        let (mut merged, total) = merge_documents_with_options(
+            vec![
+                MergeInput {
+                    title: "A.pdf".to_string(),
+                    doc: d1,
+                    page_range: Some("1-2,5".to_string()),
+                },
+                MergeInput {
+                    title: "B.pdf".to_string(),
+                    doc: d2,
+                    page_range: Some("2".to_string()),
+                },
+            ],
+            None,
+        )
+        .expect("page range merge");
+        assert_eq!(total, 4);
+
+        let mut buf = Vec::new();
+        merged.save_to(&mut buf).expect("save merged");
+        let reopened = Document::load_mem(&buf).expect("reload merged");
+        let texts: Vec<String> = (1..=4)
+            .map(|n| reopened.extract_text(&[n]).unwrap_or_default())
+            .collect();
+        assert!(texts[0].contains("A_P1"), "p1: {}", texts[0]);
+        assert!(texts[1].contains("A_P2"), "p2: {}", texts[1]);
+        assert!(texts[2].contains("A_P5"), "p3: {}", texts[2]);
+        assert!(texts[3].contains("B_P2"), "p4: {}", texts[3]);
+
+        // Surviving child bookmark promoted under A.pdf
+        let outlines_id = reopened
+            .catalog()
+            .unwrap()
+            .get(b"Outlines")
+            .unwrap()
+            .as_reference()
+            .unwrap();
+        let top = outline_children_ids(&reopened, outlines_id);
+        let a_kids = outline_children_ids(&reopened, top[0]);
+        assert_eq!(a_kids.len(), 1);
+        assert_eq!(outline_title_string(&reopened, a_kids[0]), "Keep P5");
+        assert_eq!(
+            outline_target_page(&reopened, a_kids[0]),
+            Some(reopened.get_pages()[&3])
+        );
+
+        // Out-of-range specification returns clean error
+        let (d_bad, _, _) = make_multi_page_pdf("C", 3);
+        let err = merge_documents_with_options(
+            vec![MergeInput {
+                title: "C.pdf".to_string(),
+                doc: d_bad,
+                page_range: Some("1-9".to_string()),
+            }],
+            None,
+        )
+        .expect_err("out-of-range must fail");
+        assert!(matches!(err, MergeError::Failed(ref msg) if msg.contains("C.pdf")));
+    }
+
+    #[test]
+    fn test_merge_respects_cancel_flag() {
+        let dir = tempfile::Builder::new()
+            .prefix("litemerge_cancel_test_")
+            .tempdir()
+            .expect("create temp dir");
+        let p1 = dir.path().join("one.pdf");
+        let out = dir.path().join("should_not_exist.pdf");
+        make_test_pdf("One").save(&p1).expect("save one");
+
+        let cancel = AtomicBool::new(true);
+        let res = merge_pdf_files_with_options(&[(p1, None)], &out, Some(&cancel), |_, _, _| {});
+        assert!(matches!(res, Err(MergeError::Cancelled)));
+        assert!(!out.exists(), "cancelled merge must not create output file");
     }
 }
