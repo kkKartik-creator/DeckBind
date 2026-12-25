@@ -1,4 +1,4 @@
-use super::{EngineStatus, LiteMergeApp, ResultPanel};
+use super::{DeckBindApp, EngineStatus, ResultPanel};
 use crate::files::{open_containing_folder, open_file_in_os};
 use crate::icons;
 use crate::queue::{MIN_VISIBLE_ROWS_HEIGHT, QueueAction, render_document_queue};
@@ -12,7 +12,7 @@ use eframe::egui::{
 };
 use std::sync::atomic::Ordering;
 
-impl LiteMergeApp {
+impl DeckBindApp {
     pub(super) fn render_workspace_view(&mut self, ui: &mut egui::Ui, is_hovering_files: bool) {
         let p = self.palette;
         ui.spacing_mut().item_spacing.y = 14.0;
