@@ -3,12 +3,12 @@ use crate::icons;
 use crate::theme::{
     FONT_BADGE, FONT_BODY, FONT_HEADING, FONT_META, FONT_MICRO, RADIUS_LG, RADIUS_SM, ThemePalette,
 };
+use deckbind_core::validate_page_range_syntax;
 use eframe::egui::{
     self, Align, Align2, Area, Color32, CornerRadius, CursorIcon, FontId, Frame, Id, Key, Layout,
     Margin, Order, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2, epaint::Shadow, pos2,
     vec2,
 };
-use litemerge_core::validate_page_range_syntax;
 use std::path::{Path, PathBuf};
 
 pub const ROW_HEIGHT: f32 = 54.0;
@@ -1168,7 +1168,7 @@ mod tests {
             write(
                 "ppt/theme/theme1.xml",
                 r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="LiteMerge">
+<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="DeckBind">
   <a:themeElements>
     <a:clrScheme name="Office">
       <a:dk1><a:srgbClr val="000000"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1>
@@ -1314,7 +1314,7 @@ mod tests {
     #[test]
     fn test_reorder_mixed_queue_preserves_merge_order() {
         let dir = tempfile::Builder::new()
-            .prefix("litemerge_reorder_merge_")
+            .prefix("deckbind_reorder_merge_")
             .tempdir()
             .expect("create temp dir");
 
