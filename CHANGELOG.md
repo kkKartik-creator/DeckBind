@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to LiteMerge are documented in this file.
+All notable changes to DeckBind are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -11,10 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Faithful PDF merging: preserves nested bookmarks under each document's title, internal links and deduplicated named destinations (PDF 1.1 `/Dests` and PDF 1.2+ `/Names -> /Dests`), and deduplicated `AcroForm` fields without merging values.
 - Explicit rejection of user-password-protected PDFs with a clear error message instead of silently skipping them.
 - Expanded merger test suite covering encrypted PDFs, rotated pages (direct and inherited), mixed page sizes (including inherited `MediaBox`), and a 25-document / 100-page merge with input immutability checks.
-- `crates/litemerge-core` workspace library crate holding PDF merging, native PPTX conversion, and pipeline logic with no GUI framework dependencies.
+- `crates/deckbind-core` workspace library crate holding PDF merging, native PPTX conversion, and pipeline logic with no GUI framework dependencies.
 - GitHub Actions CI checks for `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, and `cargo audit`.
 - Tag-triggered GitHub Actions release workflow (`.github/workflows/release.yml`) publishing the Windows x64 zip archive and SHA-256 checksum.
-- Per-file page-range selection (e.g., `1-3,5`) with inline validation, `litemerge-core::page_range` parser, and pruning of excluded bookmarks and form fields.
+- Per-file page-range selection (e.g., `1-3,5`) with inline validation, `deckbind-core::page_range` parser, and pruning of excluded bookmarks and form fields.
 - Cooperative **Cancel** button during merging that stops between files/steps without leaving a partial output file.
 
 ### Fixed
@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - All `cargo clippy --all-targets -- -D warnings` lints resolved.
 
 ### Changed
+- Renamed project from LiteMerge to **DeckBind** (`deckbind` / `deckbind-core`).
 - Split monolithic `src/app.rs` into `src/app/{mod,workspace,settings,about}.rs`.
 - `scripts/package-windows.ps1` now runs `cargo test --workspace` and accepts optional `-Target` and `-VersionOverride` parameters.
 
