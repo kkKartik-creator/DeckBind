@@ -1,4 +1,4 @@
-use crate::files::{FileInfo, format_file_size};
+use crate::files::{FileInfo, MergeFileRequest, format_file_size};
 use crate::icons;
 use crate::theme::{
     FONT_BADGE, FONT_BODY, FONT_HEADING, FONT_META, FONT_MICRO, RADIUS_LG, RADIUS_SM, ThemePalette,
@@ -8,17 +8,21 @@ use eframe::egui::{
     Margin, Order, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2, epaint::Shadow, pos2,
     vec2,
 };
+use litemerge_core::validate_page_range_syntax;
 use std::path::{Path, PathBuf};
 
 pub const ROW_HEIGHT: f32 = 54.0;
 pub const ROW_GAP: f32 = 6.0;
 pub const ROW_STRIDE: f32 = ROW_HEIGHT + ROW_GAP;
 pub const MIN_VISIBLE_ROWS_HEIGHT: f32 = 3.0 * ROW_STRIDE - ROW_GAP;
+const RANGE_INPUT_WIDTH: f32 = 76.0;
+const ACTIONS_WIDTH: f32 = 88.0 + RANGE_INPUT_WIDTH + 10.0;
 
 #[derive(Debug, Clone)]
 pub struct QueuedFile {
     pub id: u64,
     pub info: FileInfo,
+    pub page_range: String,
 }
 
 #[derive(Debug, Default)]
@@ -50,7 +54,11 @@ impl DocumentQueue {
                 let path = info.path.clone();
                 let id = self.next_id;
                 self.next_id = self.next_id.wrapping_add(1);
-                self.items.push(QueuedFile { id, info });
+                self.items.push(QueuedFile {
+                    id,
+                    info,
+                    page_range: String::new(),
+                });
                 added_paths.push(path);
             }
         }
@@ -117,8 +125,35 @@ impl DocumentQueue {
         self.items.clear();
     }
 
+    #[cfg(test)]
     pub fn paths(&self) -> Vec<PathBuf> {
         self.items.iter().map(|q| q.info.path.clone()).collect()
+    }
+
+    pub fn merge_requests(&self) -> Vec<MergeFileRequest> {
+        self.items
+            .iter()
+            .map(|q| {
+                let trimmed = q.page_range.trim();
+                MergeFileRequest {
+                    path: q.info.path.clone(),
+                    page_range: (!trimmed.is_empty()).then(|| trimmed.to_string()),
+                }
+            })
+            .collect()
+    }
+
+    pub fn first_invalid_page_range(&self) -> Option<(&str, String)> {
+        for item in &self.items {
+            if let Err(err) = validate_page_range_syntax(&item.page_range, item.info.page_count) {
+                return Some((item.info.name.as_str(), err));
+            }
+        }
+        None
+    }
+
+    pub fn has_invalid_page_ranges(&self) -> bool {
+        self.first_invalid_page_range().is_some()
     }
 
     pub fn items(&self) -> &[QueuedFile] {
@@ -520,6 +555,7 @@ pub fn render_document_queue(
     let mut pending_remove: Option<usize> = None;
     let mut pending_preview: Option<(PathBuf, String)> = None;
     let mut pending_drop_commit: Option<(usize, usize)> = None;
+    let mut pending_range_edit: Option<(usize, String)> = None;
     let mut started_drag: Option<(u64, f32, f32)> = None;
     let mut ghost_info: Option<(usize, FileInfo, f32, f32)> = None;
 
@@ -565,7 +601,7 @@ pub fn render_document_queue(
                 }
 
                 let active_drop_slot = drag.drop_slot.unwrap_or(0);
-                let actions_w = 88.0;
+                let actions_w = ACTIONS_WIDTH;
 
                 for (idx, queued) in queue.items.iter().enumerate() {
                     let item_id = queued.id;
@@ -761,6 +797,40 @@ pub fn render_document_queue(
                     let up_rect =
                         Rect::from_min_size(pos2(down_rect.left() - 3.0 - 26.0, btn_y), btn_size);
 
+                    // Per-file page range input (e.g. "1-3,5")
+                    let range_rect = Rect::from_min_size(
+                        pos2(up_rect.left() - 8.0 - RANGE_INPUT_WIDTH, btn_y),
+                        vec2(RANGE_INPUT_WIDTH, 26.0),
+                    );
+                    let mut range_text = queued.page_range.clone();
+                    let range_validation = validate_page_range_syntax(&range_text, file.page_count);
+                    let range_resp = ui.put(
+                        range_rect,
+                        egui::TextEdit::singleline(&mut range_text)
+                            .id(Id::unique(("queue_range", item_id)))
+                            .hint_text("All")
+                            .font(FontId::proportional(FONT_META - 0.5))
+                            .align(Align2::CENTER_CENTER)
+                            .margin(Margin::symmetric(5, 4))
+                            .interactive(!disabled),
+                    );
+                    if let Err(err) = &range_validation {
+                        ui.painter().rect_stroke(
+                            range_rect,
+                            CornerRadius::same(RADIUS_SM - 1),
+                            Stroke::new(1.0, p.error),
+                            StrokeKind::Outside,
+                        );
+                        range_resp
+                            .on_hover_text(format!("Invalid page range: {err}\nExample: 1-3,5"));
+                    } else {
+                        range_resp
+                            .on_hover_text("Page range (e.g. 1-3,5). Leave blank for all pages.");
+                    }
+                    if range_text != queued.page_range {
+                        pending_range_edit = Some((idx, range_text));
+                    }
+
                     let icon_alpha = 0.58 + 0.42 * hover_t;
                     let up_enabled = !disabled && idx > 0;
                     let down_enabled = !disabled && idx + 1 < count;
@@ -907,12 +977,18 @@ pub fn render_document_queue(
                         border: p.accent,
                         handle: p.accent,
                     },
-                    88.0,
+                    ACTIONS_WIDTH,
                 );
             });
     }
 
     // Apply state transitions cleanly after iteration
+    if let Some((idx, new_range)) = pending_range_edit
+        && let Some(item) = queue.items.get_mut(idx)
+    {
+        item.page_range = new_range;
+    }
+
     if let Some((id, grab_offset_y, width)) = started_drag {
         drag.active_id = Some(id);
         drag.grab_offset_y = grab_offset_y;
@@ -1299,5 +1375,31 @@ mod tests {
         const {
             assert!(MIN_VISIBLE_ROWS_HEIGHT >= 3.0 * ROW_HEIGHT + 2.0 * ROW_GAP);
         }
+    }
+
+    #[test]
+    fn test_page_ranges_follow_reorder_and_validate() {
+        let mut q = DocumentQueue::default();
+        let mut pdf_info = fake_info("a.pdf", false, 100);
+        pdf_info.page_count = Some(5);
+        let mut pptx_info = fake_info("b.pptx", true, 200);
+        pptx_info.page_count = Some(3);
+        q.add_files(vec![pdf_info, pptx_info]);
+
+        q.items[0].page_range = "1-2,5".to_string();
+        q.items[1].page_range = "2".to_string();
+        assert!(!q.has_invalid_page_ranges());
+
+        // Reorder preserves each file's attached page range
+        assert!(q.move_by_drop_slot(1, 0));
+        let reqs = q.merge_requests();
+        assert_eq!(reqs[0].page_range.as_deref(), Some("2"));
+        assert_eq!(reqs[1].page_range.as_deref(), Some("1-2,5"));
+
+        // Invalid syntax and out-of-bounds are detected
+        q.items[0].page_range = "1-9".to_string();
+        assert!(q.has_invalid_page_ranges());
+        let (bad_name, _) = q.first_invalid_page_range().expect("should detect invalid");
+        assert_eq!(bad_name, "b.pptx");
     }
 }
