@@ -1,6 +1,5 @@
 use super::*;
 use crate::files;
-use crate::libreoffice;
 use lopdf::Document;
 use std::io::Write;
 use zip::write::SimpleFileOptions;
@@ -923,100 +922,19 @@ fn test_pipeline_mixed_pdf_and_pptx_merge() {
 }
 
 #[test]
-fn test_compare_with_libreoffice_if_available() {
-    let Some(soffice) = libreoffice::find_libreoffice_executable() else {
-        println!("LibreOffice not installed; skipping side-by-side comparison.");
-        return;
-    };
-    println!(
-        "Comparing native office2pdf vs LibreOffice ({})",
-        soffice.display()
-    );
-
+fn test_legacy_ppt_rejected_as_unsupported() {
     let dir = tempfile::tempdir().unwrap();
-    let pptx = dir.path().join("compare.pptx");
-    let img = make_solid_png(100, 60, 47, 129, 247);
-    let slide1 = SlideSpec {
-        sp_tree_xml: format!(
-            r#"{}<p:pic>
-  <p:nvPicPr><p:cNvPr id="3" name="Logo"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>
-  <p:blipFill><a:blip r:embed="rImg1"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>
-  <p:spPr><a:xfrm><a:off x="600000" y="2500000"/><a:ext cx="3000000" cy="1800000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
-</p:pic>"#,
-            textbox_xml(
-                2,
-                600_000,
-                600_000,
-                9_000_000,
-                1_500_000,
-                &format!(
-                    "<a:p>{}</a:p>",
-                    run_xml(
-                        "Comparison Slide 1",
-                        "Arial",
-                        30,
-                        true,
-                        false,
-                        false,
-                        "111111"
-                    )
-                ),
-            )
-        ),
-        bg_xml: String::new(),
-        extra_rels: vec![(
-            "rImg1".into(),
-            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image".into(),
-            "../media/logo.png".into(),
-        )],
-    };
-    let slide2 = SlideSpec::simple(textbox_xml(
-        2,
-        600_000,
-        800_000,
-        9_000_000,
-        2_000_000,
-        &format!(
-            "<a:p>{}</a:p>",
-            run_xml(
-                "Comparison Slide 2",
-                "Calibri",
-                26,
-                false,
-                false,
-                false,
-                "222222"
-            )
-        ),
-    ));
-    let extras = [("ppt/media/logo.png", img.as_slice(), "image/png")];
-    std::fs::write(
-        &pptx,
-        build_pptx_bytes(12_192_000, 6_858_000, &[slide1, slide2], &extras),
-    )
-    .unwrap();
+    let ppt = dir.path().join("legacy.ppt");
+    std::fs::write(&ppt, b"legacy binary ppt placeholder").unwrap();
 
-    let native_out =
-        convert_pptx_native(&pptx, &dir.path().join("native")).expect("native convert");
-    let lo_pdf = libreoffice::convert_presentation_to_pdf(&pptx, &dir.path().join("lo"))
-        .expect("lo convert");
+    assert!(files::parse_file_info(&ppt).is_none());
 
-    let native_doc = Document::load(&native_out.pdf_path).unwrap();
-    let lo_doc = Document::load(&lo_pdf).unwrap();
-    let native_size = std::fs::metadata(&native_out.pdf_path).unwrap().len();
-    let lo_size = std::fs::metadata(&lo_pdf).unwrap().len();
-    let native_ratio = page_mediabox_ratio(&native_doc, 1);
-    let lo_ratio = page_mediabox_ratio(&lo_doc, 1);
-
-    println!(
-        "native: {} pages, {} bytes, ratio={:.3} | LibreOffice: {} pages, {} bytes, ratio={:.3}",
-        native_doc.get_pages().len(),
-        native_size,
-        native_ratio,
-        lo_doc.get_pages().len(),
-        lo_size,
-        lo_ratio
+    let out = dir.path().join("out.pdf");
+    let err = files::run_merge_pipeline(&[ppt], &out, |_, _| {})
+        .expect_err("legacy .ppt must be rejected");
+    assert!(
+        matches!(err, files::PipelineError::UnsupportedFormat(_)),
+        "expected UnsupportedFormat, got: {err}"
     );
-    assert_eq!(native_doc.get_pages().len(), lo_doc.get_pages().len());
-    assert!((native_ratio - lo_ratio).abs() < 0.05);
+    assert!(err.to_string().contains(".pptx"));
 }
