@@ -118,10 +118,10 @@ pub fn merge_documents(documents: Vec<(String, Document)>) -> Result<(Document, 
             b"Pages" => {
                 if let Ok(dict) = object.as_dict() {
                     let mut dict = dict.clone();
-                    if let Some((_, ref old_obj)) = pages_object {
-                        if let Ok(old_dict) = old_obj.as_dict() {
-                            dict.extend(old_dict);
-                        }
+                    if let Some((_, ref old_obj)) = pages_object
+                        && let Ok(old_dict) = old_obj.as_dict()
+                    {
+                        dict.extend(old_dict);
                     }
                     pages_object = Some((
                         if let Some((id, _)) = pages_object {
@@ -186,10 +186,10 @@ pub fn merge_documents(documents: Vec<(String, Document)>) -> Result<(Document, 
     // Finalize bookmarks and clean up numbering
     combined_doc.renumber_objects();
     combined_doc.adjust_zero_pages();
-    if let Some(outline_id) = combined_doc.build_outline() {
-        if let Ok(dict) = combined_doc.catalog_mut() {
-            dict.set("Outlines", Object::Reference(outline_id));
-        }
+    if let Some(outline_id) = combined_doc.build_outline()
+        && let Ok(dict) = combined_doc.catalog_mut()
+    {
+        dict.set("Outlines", Object::Reference(outline_id));
     }
 
     Ok((combined_doc, total_page_count))
@@ -240,16 +240,17 @@ where
     on_progress(total, total, "Saving output PDF...");
 
     // Ensure parent directory exists
-    if let Some(parent) = output_path.parent() {
-        if !parent.as_os_str().is_empty() && !parent.exists() {
-            std::fs::create_dir_all(parent).map_err(|e| {
-                format!(
-                    "Failed to create output directory '{}': {}",
-                    parent.display(),
-                    e
-                )
-            })?;
-        }
+    if let Some(parent) = output_path.parent()
+        && !parent.as_os_str().is_empty()
+        && !parent.exists()
+    {
+        std::fs::create_dir_all(parent).map_err(|e| {
+            format!(
+                "Failed to create output directory '{}': {}",
+                parent.display(),
+                e
+            )
+        })?;
     }
 
     merged_doc.save(output_path).map_err(|e| {
