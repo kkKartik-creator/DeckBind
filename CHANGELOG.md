@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `crates/litemerge-core` workspace library crate holding PDF merging, native PPTX conversion, and pipeline logic with no GUI framework dependencies.
 - GitHub Actions CI checks for `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, and `cargo audit`.
 - Tag-triggered GitHub Actions release workflow (`.github/workflows/release.yml`) publishing the Windows x64 zip archive and SHA-256 checksum.
+- Per-file page-range selection (e.g., `1-3,5`) with inline validation, `litemerge-core::page_range` parser, and pruning of excluded bookmarks and form fields.
+- Cooperative **Cancel** button during merging that stops between files/steps without leaving a partial output file.
 
 ### Fixed
 - UTF-8 panic in `compose_output_path` on non-ASCII filenames (e.g., `रिपोर्ट`, `报告书`).
