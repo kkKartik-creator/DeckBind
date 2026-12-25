@@ -37,9 +37,30 @@ d:\merger\
 │   ├── files.rs          # File picking, validation, temp-dir & merge pipeline
 │   ├── libreoffice.rs    # Headless soffice detection & PPT/PPTX conversion
 │   └── merger.rs         # Pure-Rust PDF parsing, page tree rebuilding & merging
-├── build.rs              # Embeds Windows icon resource via winresource
+├── scripts\
+│   └── package-windows.ps1 # Builds, verifies DLL imports, and packages zip + sha256
+├── .cargo\
+│   └── config.toml       # Static CRT config for MSVC builds
+├── build.rs              # Embeds Windows icon, version metadata, and manifest
 └── Cargo.toml            # Minimal dependencies (eframe/glow, lopdf, rfd, tempfile)
 ```
+
+---
+
+## Standalone Distribution
+
+Run the packaging script to build, run tests, verify zero non-system DLL imports, and create the distributable package:
+
+```powershell
+.\scripts\package-windows.ps1
+```
+
+Outputs (in `release\`):
+- `release\LiteMerge.exe` — standalone Windows x64 executable (embedded icon, version info, and DPI/common-controls manifest)
+- `release\LiteMerge-v0.2.0-windows-x64.zip` — end-user archive containing `LiteMerge.exe` and `README.txt`
+- `release\LiteMerge-v0.2.0-windows-x64.zip.sha256` — SHA-256 checksum
+
+No Rust, Cargo, VC++ Redistributable, or WebView2 runtime is required on the target machine.
 
 ---
 
