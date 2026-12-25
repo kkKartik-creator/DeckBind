@@ -15,7 +15,7 @@ fn main() {
                 r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <assemblyIdentity
-    version="1.1.0.0"
+    version="1.2.0.0"
     processorArchitecture="amd64"
     name="DeckBind.App"
     type="win32"
