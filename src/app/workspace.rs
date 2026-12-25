@@ -10,6 +10,7 @@ use eframe::egui::{
     self, Align, Align2, CornerRadius, CursorIcon, FontId, Frame, Layout, Margin, Rect, RichText,
     Sense, Stroke, StrokeKind, Vec2, pos2, vec2,
 };
+use std::sync::atomic::Ordering;
 
 impl LiteMergeApp {
     pub(super) fn render_workspace_view(&mut self, ui: &mut egui::Ui, is_hovering_files: bool) {
@@ -434,6 +435,8 @@ impl LiteMergeApp {
                             "Merging documents..."
                         } else if self.queue.is_empty() {
                             "Add at least one PDF or PPTX file to merge"
+                        } else if self.queue.has_invalid_page_ranges() {
+                            "Fix invalid page ranges before merging"
                         } else if self.output_dir.trim().is_empty() {
                             "Choose a destination folder first"
                         } else {
@@ -543,9 +546,10 @@ impl LiteMergeApp {
         });
     }
 
-    fn render_processing_panel(&self, ui: &mut egui::Ui) {
+    fn render_processing_panel(&mut self, ui: &mut egui::Ui) {
         let p = self.palette;
         let pct = (self.progress * 100.0).round() as u32;
+        let mut request_cancel = false;
         Frame::NONE
             .fill(p.surface)
             .stroke(Stroke::new(1.0, p.border))
@@ -569,6 +573,31 @@ impl LiteMergeApp {
                         .truncate(),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let cancel_label = if self.cancel_requested {
+                            "Cancelling..."
+                        } else {
+                            "Cancel"
+                        };
+                        let cancel_btn =
+                            egui::Button::new(RichText::new(cancel_label).size(FONT_META).color(
+                                if self.cancel_requested {
+                                    p.text_muted
+                                } else {
+                                    p.text_primary
+                                },
+                            ))
+                            .fill(p.surface_secondary)
+                            .stroke(Stroke::new(1.0, p.border))
+                            .corner_radius(RADIUS_SM)
+                            .min_size(Vec2::new(72.0, 24.0));
+                        if ui
+                            .add_enabled(!self.cancel_requested, cancel_btn)
+                            .on_hover_text("Cancel after the current step completes")
+                            .clicked()
+                        {
+                            request_cancel = true;
+                        }
                         ui.label(
                             RichText::new(format!("{pct}%"))
                                 .size(FONT_LABEL)
@@ -586,6 +615,14 @@ impl LiteMergeApp {
                         .animate(true),
                 );
             });
+
+        if request_cancel {
+            if let Some(flag) = &self.cancel_flag {
+                flag.store(true, Ordering::Relaxed);
+            }
+            self.cancel_requested = true;
+            self.progress_step = "Cancelling after current step...".to_string();
+        }
     }
 
     fn render_result_panel(&mut self, ui: &mut egui::Ui) {
@@ -757,6 +794,38 @@ impl LiteMergeApp {
                                         });
                                 }
                             }
+                        });
+                }
+                ResultPanel::Cancelled => {
+                    Frame::NONE
+                        .fill(p.surface)
+                        .stroke(Stroke::new(1.0, p.border))
+                        .corner_radius(RADIUS_LG)
+                        .inner_margin(Margin::symmetric(14, 12))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new("Merge cancelled — no output file was created.")
+                                        .size(FONT_BODY)
+                                        .color(p.text_secondary),
+                                );
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    let (x_r, x_resp) =
+                                        ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
+                                    icons::paint_close(
+                                        ui.painter(),
+                                        x_r,
+                                        if x_resp.hovered() {
+                                            p.text_primary
+                                        } else {
+                                            p.text_muted
+                                        },
+                                    );
+                                    if x_resp.on_hover_text("Dismiss").clicked() {
+                                        dismiss = true;
+                                    }
+                                });
+                            });
                         });
                 }
                 ResultPanel::Error {
