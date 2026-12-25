@@ -2493,11 +2493,21 @@ version = "1.1.0"
 dependencies = [
  "eframe",
  "hayro",
+ "litemerge-core",
  "lopdf",
- "office2pdf",
  "rfd",
  "tempfile",
  "winresource",
+ "zip",
+]
+
+[[package]]
+name = "litemerge-core"
+version = "1.1.0"
+dependencies = [
+ "lopdf",
+ "office2pdf",
+ "tempfile",
  "zip",
 ]
 
