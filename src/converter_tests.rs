@@ -50,12 +50,14 @@ fn png_chunk(chunk_type: &[u8; 4], data: &[u8]) -> Vec<u8> {
 }
 
 fn make_solid_png(width: u32, height: u32, r: u8, g: u8, b: u8) -> Vec<u8> {
-    let mut raw = Vec::with_capacity(((width * 3 + 1) * height) as usize);
+    let mut row = Vec::with_capacity((width * 3 + 1) as usize);
+    row.push(0); // filter type 0
+    for _ in 0..width {
+        row.extend_from_slice(&[r, g, b]);
+    }
+    let mut raw = Vec::with_capacity(row.len() * height as usize);
     for _ in 0..height {
-        raw.push(0); // filter type 0
-        for _ in 0..width {
-            raw.extend_from_slice(&[r, g, b]);
-        }
+        raw.extend_from_slice(&row);
     }
     // Wrap raw scanlines in a valid zlib stream with stored DEFLATE block(s)
     let mut zlib = vec![0x78, 0x01];
