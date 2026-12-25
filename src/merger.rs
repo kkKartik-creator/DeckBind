@@ -38,8 +38,7 @@ fn materialize_page_attributes(doc: &Document, page_id: ObjectId) -> lopdf::Resu
         inherited_page_attribute(doc, page_id, b"CropBox")?.unwrap_or_else(|| media_box.clone());
     let resources = inherited_page_attribute(doc, page_id, b"Resources")?
         .unwrap_or_else(|| Object::Dictionary(Dictionary::new()));
-    let rotation =
-        inherited_page_attribute(doc, page_id, b"Rotate")?.unwrap_or(Object::Integer(0));
+    let rotation = inherited_page_attribute(doc, page_id, b"Rotate")?.unwrap_or(Object::Integer(0));
 
     page.set("MediaBox", media_box);
     page.set("CropBox", crop_box);
@@ -261,9 +260,7 @@ where
         )
     })?;
 
-    let file_size = std::fs::metadata(output_path)
-        .map(|m| m.len())
-        .unwrap_or(0);
+    let file_size = std::fs::metadata(output_path).map(|m| m.len()).unwrap_or(0);
 
     Ok((page_count, file_size))
 }
