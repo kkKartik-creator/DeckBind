@@ -2,7 +2,6 @@ use crate::files::{
     self, FileInfo, MergeSummary, PipelineError, parse_file_info, pick_input_files,
     pick_save_location,
 };
-use crate::libreoffice::find_libreoffice_executable;
 use eframe::egui::{
     self, Align, Color32, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, Vec2,
 };
@@ -175,7 +174,6 @@ fn path_key(path: &Path) -> String {
 pub struct LiteMergeApp {
     dark_mode: bool,
     engine_status: EngineStatus,
-    has_legacy_ppt_fallback: bool,
     files: Vec<FileInfo>,
     output_path_str: String,
     is_merging: bool,
@@ -193,13 +191,10 @@ impl LiteMergeApp {
         apply_theme(&cc.egui_ctx, dark_mode);
 
         let (tx, rx) = mpsc::channel();
-        // Pure filesystem check (no subprocess) solely for optional legacy .ppt fallback
-        let has_legacy_ppt_fallback = find_libreoffice_executable().is_some();
 
         Self {
             dark_mode,
             engine_status: EngineStatus::Ready,
-            has_legacy_ppt_fallback,
             files: Vec::new(),
             output_path_str: String::new(),
             is_merging: false,
@@ -275,7 +270,6 @@ impl LiteMergeApp {
 
     fn add_files(&mut self, incoming: Vec<FileInfo>, rejected_count: usize) {
         let mut added = 0usize;
-        let mut has_legacy_ppt_without_fallback = false;
 
         for info in incoming {
             let key = path_key(&info.path);
@@ -284,9 +278,6 @@ impl LiteMergeApp {
                 .iter()
                 .any(|existing| path_key(&existing.path) == key)
             {
-                if info.is_legacy_ppt() && !self.has_legacy_ppt_fallback {
-                    has_legacy_ppt_without_fallback = true;
-                }
                 self.files.push(info);
                 added += 1;
             }
@@ -305,17 +296,12 @@ impl LiteMergeApp {
                     }
                 }
             }
-
-            if has_legacy_ppt_without_fallback {
-                self.engine_status = EngineStatus::UnsupportedFormat;
-                self.banner = Some(StatusBanner::Error {
-                    message: "Legacy .ppt files are not supported by the native PPTX engine. Save them as .pptx (or install LibreOffice for optional legacy .ppt fallback).".to_string(),
-                });
-            }
         } else if rejected_count > 0 {
             self.engine_status = EngineStatus::UnsupportedFormat;
             self.banner = Some(StatusBanner::Error {
-                message: "Only .pdf and .pptx files are natively supported (legacy .ppt requires optional LibreOffice fallback or saving as .pptx).".to_string(),
+                message:
+                    "Only .pdf and .pptx files are supported (save legacy .ppt files as .pptx)."
+                        .to_string(),
             });
         }
     }
@@ -367,14 +353,6 @@ impl LiteMergeApp {
             });
             return;
         }
-        if self.files.iter().any(|f| f.is_legacy_ppt()) && !self.has_legacy_ppt_fallback {
-            self.engine_status = EngineStatus::UnsupportedFormat;
-            self.banner = Some(StatusBanner::Error {
-                message: "Legacy .ppt files are not supported by the native PPTX engine. Save them as .pptx (or install LibreOffice for optional legacy .ppt fallback).".to_string(),
-            });
-            return;
-        }
-
         self.is_merging = true;
         self.engine_status = EngineStatus::Converting;
         self.banner = None;
@@ -465,11 +443,7 @@ impl LiteMergeApp {
                                 p.success_bg,
                                 p.success_border,
                                 p.success_text,
-                                if self.has_legacy_ppt_fallback {
-                                    "Built-in pure-Rust PPTX-to-PDF engine (office2pdf) is ready offline.\nNo LibreOffice required for .pptx. Optional LibreOffice fallback detected for legacy .ppt."
-                                } else {
-                                    "Built-in pure-Rust PPTX-to-PDF engine (office2pdf) is ready offline.\nNo LibreOffice or Microsoft Office required for .pptx."
-                                },
+                                "Built-in pure-Rust PPTX-to-PDF engine (office2pdf) is ready offline.\nNo LibreOffice or Microsoft Office required.",
                             ),
                             EngineStatus::Converting => (
                                 "Converting...",
@@ -497,7 +471,7 @@ impl LiteMergeApp {
                                 p.warning_bg,
                                 p.warning_border,
                                 p.warning_text,
-                                "Only .pdf and .pptx files are natively supported (legacy .ppt requires optional LibreOffice fallback or saving as .pptx).",
+                                "Only .pdf and .pptx files are supported (save legacy .ppt files as .pptx).",
                             ),
                         };
 
@@ -682,7 +656,6 @@ impl LiteMergeApp {
 
         ui.add_space(4.0);
 
-        let has_legacy_ppt_fallback = self.has_legacy_ppt_fallback;
         let mut swap_action: Option<(usize, usize)> = None;
         let mut remove_idx: Option<usize> = None;
 
@@ -852,16 +825,6 @@ impl LiteMergeApp {
                                                                             .size(11.0)
                                                                             .color(p.text_muted),
                                                                         );
-                                                                        if file.is_legacy_ppt()
-                                                                            && !has_legacy_ppt_fallback
-                                                                        {
-                                                                            ui.label(
-                                                                                RichText::new("(Legacy .ppt: save as .pptx)")
-                                                                                    .size(11.0)
-                                                                                    .strong()
-                                                                                    .color(p.warning_text),
-                                                                            );
-                                                                        }
                                                                     });
                                                                 })
                                                                 .response;
