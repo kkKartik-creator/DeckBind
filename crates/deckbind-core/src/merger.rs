@@ -612,6 +612,56 @@ fn collect_acroform(
     }
 }
 
+fn targets_removed(doc: &Document, value: &Object, removed: &HashSet<ObjectId>) -> bool {
+    let Ok((_, value)) = doc.dereference(value) else {
+        return false;
+    };
+    match value {
+        Object::Array(dest) => dest
+            .first()
+            .and_then(|o| o.as_reference().ok())
+            .is_some_and(|id| removed.contains(&id)),
+        Object::Dictionary(action) => action
+            .get(b"D")
+            .is_ok_and(|d| targets_removed(doc, d, removed)),
+        _ => false,
+    }
+}
+
+/// Strips every reference to an excluded page or its annotations.
+fn scrub_removed_refs(doc: &Document, object: &mut Object, removed: &HashSet<ObjectId>) {
+    match object {
+        Object::Reference(id) if removed.contains(id) => *object = Object::Null,
+        Object::Array(items) => {
+            for item in items {
+                scrub_removed_refs(doc, item, removed);
+            }
+        }
+        Object::Dictionary(dict) => scrub_dict(doc, dict, removed),
+        Object::Stream(stream) => scrub_dict(doc, &mut stream.dict, removed),
+        _ => {}
+    }
+}
+
+fn scrub_dict(doc: &Document, dict: &mut Dictionary, removed: &HashSet<ObjectId>) {
+    for key in [b"Dest".as_slice(), b"A"] {
+        if dict
+            .get(key)
+            .is_ok_and(|v| targets_removed(doc, v, removed))
+        {
+            dict.remove(key);
+        }
+    }
+    for (key, value) in dict.iter_mut() {
+        if matches!(key.as_slice(), b"Annots" | b"Fields" | b"Kids" | b"CO")
+            && let Object::Array(items) = value
+        {
+            items.retain(|o| !o.as_reference().is_ok_and(|id| removed.contains(&id)));
+        }
+        scrub_removed_refs(doc, value, removed);
+    }
+}
+
 /// Merges a list of loaded PDF documents in order into a single combined Document.
 /// Preserves:
 /// 1. Bookmarks (nested under each file's title),
@@ -652,6 +702,7 @@ pub fn merge_documents_with_options(
     let mut merged_acroform = MergedAcroForm::new();
 
     let mut doc_outline_wrappers: Vec<(ObjectId, i64)> = Vec::new();
+    let mut removed_ids: HashSet<ObjectId> = HashSet::new();
 
     // Collect pages, bookmarks, named destinations, and AcroForm fields per document
     for (doc_idx, input) in documents.into_iter().enumerate() {
@@ -733,6 +784,19 @@ pub fn merge_documents_with_options(
 
         let catalog_opt = doc.catalog().ok().cloned();
         let mut discard_ids: HashSet<ObjectId> = HashSet::new();
+
+        // Excluded pages and their annotations must not reach the output
+        if let Some(kept) = &kept_pages {
+            for &page_id in pages_after.values().filter(|id| !kept.contains(id)) {
+                removed_ids.insert(page_id);
+                if let Ok(page) = doc.get_dictionary(page_id)
+                    && let Ok(annots) = page.get_deref(b"Annots", &doc)
+                    && let Ok(annots) = annots.as_array()
+                {
+                    removed_ids.extend(annots.iter().filter_map(|o| o.as_reference().ok()));
+                }
+            }
+        }
 
         // 1. Named destinations & internal link rewriting
         if let Some(catalog) = &catalog_opt {
@@ -944,6 +1008,20 @@ pub fn merge_documents_with_options(
         .objects
         .insert(catalog_id, Object::Dictionary(catalog_dict));
     combined_doc.trailer.set("Root", catalog_id);
+    if !removed_ids.is_empty() {
+        for id in &removed_ids {
+            combined_doc.objects.remove(id);
+        }
+        let ids: Vec<ObjectId> = combined_doc.objects.keys().copied().collect();
+        for id in ids {
+            if let Some(mut object) = combined_doc.objects.remove(&id) {
+                scrub_removed_refs(&combined_doc, &mut object, &removed_ids);
+                combined_doc.objects.insert(id, object);
+            }
+        }
+    }
+    // Drop anything no longer reachable, such as content of excluded pages
+    combined_doc.prune_objects();
     combined_doc.max_id = combined_doc.objects.len() as u32;
 
     combined_doc.renumber_objects();
