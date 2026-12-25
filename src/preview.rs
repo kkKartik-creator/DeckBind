@@ -638,7 +638,7 @@ mod tests {
     #[test]
     fn test_render_pdf_page_valid_and_bounds() {
         let dir = tempfile::Builder::new()
-            .prefix("litemerge_preview_test_")
+            .prefix("deckbind_preview_test_")
             .tempdir()
             .expect("create temp dir");
         let pdf_path = dir.path().join("sample.pdf");
@@ -658,7 +658,7 @@ mod tests {
     #[test]
     fn test_render_pdf_page_corrupted_returns_error() {
         let dir = tempfile::Builder::new()
-            .prefix("litemerge_preview_bad_")
+            .prefix("deckbind_preview_bad_")
             .tempdir()
             .expect("create temp dir");
         let bad_path = dir.path().join("broken.pdf");
