@@ -21,7 +21,7 @@ try {
 
     $Target = 'x86_64-pc-windows-gnu'
     Write-Host "==> Running unit tests..."
-    cargo test
+    cargo test --workspace
     if ($LASTEXITCODE -ne 0) { throw "cargo test failed with exit code $LASTEXITCODE" }
 
     Write-Host "==> Building standalone release binary ($Target)..."
