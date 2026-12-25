@@ -6,7 +6,7 @@ fn main() {
         let mut res = winresource::WindowsResource::new();
         res.set_icon("assets/icon.ico")
             .set("ProductName", "LiteMerge")
-            .set("FileDescription", "LiteMerge - Lightweight PDF & PPT Merger")
+            .set("FileDescription", "LiteMerge - Lightweight PDF & PPTX Merger")
             .set("OriginalFilename", "LiteMerge.exe")
             .set("InternalName", "LiteMerge")
             .set("CompanyName", "LiteMerge")
@@ -19,7 +19,7 @@ fn main() {
     name="LiteMerge.App"
     type="win32"
   />
-  <description>LiteMerge - Lightweight PDF &amp; PPT Merger</description>
+  <description>LiteMerge - Lightweight PDF &amp; PPTX Merger</description>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
       <requestedPrivileges>
