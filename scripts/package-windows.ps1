@@ -100,24 +100,26 @@ try {
     try {
         Copy-Item $OutExe (Join-Path $StageDir 'LiteMerge.exe') -Force
         $readmeTxt = @"
-LiteMerge v$Version - Lightweight PDF & PPT Merger (Windows x64)
-=================================================================
+LiteMerge v$Version - Lightweight PDF & PPTX Merger (Windows x64)
+==================================================================
 
-No installation, Rust, Cargo, or WebView2 runtime is required.
+No installation, Rust, Cargo, LibreOffice, Microsoft Office, or
+WebView2 runtime is required for PDF merging or PPTX conversion.
 Simply double-click LiteMerge.exe to run.
 
 Features:
 - Merge multiple PDF files offline with full quality.
+- Convert .pptx presentations to PDF natively in pure Rust (offline).
+- Mix PDF and PPTX files together in any order.
 - Drag and drop files into the window or click "Browse Files".
 - Reorder or remove files before merging.
 - Automatically appends (1), (2), ... if the output filename already exists.
 - Toggle Light / Dark theme from the header.
 
-PowerPoint (.ppt / .pptx) support:
-- Direct PDF merging works out of the box with zero extra software.
-- To convert and merge .ppt / .pptx files, install LibreOffice
-  (https://www.libreoffice.org/download/download/).
-  LiteMerge detects it automatically on startup.
+Legacy .ppt format:
+- Native conversion supports OOXML .pptx files.
+- For legacy binary .ppt files, save them as .pptx in PowerPoint/Impress
+  (or install LibreOffice as an optional fallback).
 
 Privacy:
 - 100% local, offline processing. No telemetry, accounts, or internet access.
