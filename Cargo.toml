@@ -8,6 +8,7 @@ rust-version = "1.95"
 
 [dependencies]
 eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts"] }
+hayro = { version = "0.7.1", default-features = false, features = ["embed-fonts"] }
 lopdf = "0.47"
 office2pdf = { version = "0.12.1", default-features = false }
 rfd = { version = "0.18", default-features = false }
