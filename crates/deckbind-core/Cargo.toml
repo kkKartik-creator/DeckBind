@@ -1,6 +1,6 @@
 [package]
 name = "deckbind-core"
-version = "1.2.0"
+version = "1.2.1"
 description = "Core offline PDF merging and native PPTX conversion library for DeckBind"
 authors = ["DeckBind Team"]
 license = "MIT"
