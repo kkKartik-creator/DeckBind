@@ -36,3 +36,7 @@ opt-level = "z"
 lto = "thin"
 codegen-units = 1
 strip = true
+
+[patch.crates-io]
+# shortcut: pin upstream typst/citationberg PR #44 (1 commit past v0.7.0) for quick-xml 0.41.0; remove once citationberg > 0.7.0 is published
+citationberg = { git = "https://github.com/typst/citationberg.git", rev = "06a591e2f237d25e1dfdedac3f3d1494c496c52d" }
