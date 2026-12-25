@@ -1,10 +1,10 @@
-# LiteMerge – Lightweight PDF & PPTX Merger
+# DeckBind – Lightweight PDF & PPTX Merger
 
 > **Preview**
 > - **Screenshot:** *Placeholder — add a fresh screenshot here (`assets/screenshot.png`).*
 > - **Demo GIF:** *Placeholder — record and add a short demo GIF here (`assets/demo.gif`).*
 
-**LiteMerge** is an ultra-lightweight, offline-first Windows desktop application written in **pure Rust** with a native GUI (`eframe` / `egui` over OpenGL) — **no LibreOffice, no Microsoft Office, no WebView2, no Tauri, no Electron, and no browser runtime**.
+**DeckBind** is an ultra-lightweight, offline-first Windows desktop application written in **pure Rust** with a native GUI (`eframe` / `egui` over OpenGL) — **no LibreOffice, no Microsoft Office, no WebView2, no Tauri, no Electron, and no browser runtime**.
 
 It merges PDF and PowerPoint (`.pptx`) documents into a single PDF in the order you choose, using an in-process Rust PPTX-to-PDF engine powered by [`office2pdf`](https://github.com/developer0hye/office2pdf) (Typst), packaged as a single standalone Windows x64 executable.
 
@@ -14,7 +14,7 @@ It merges PDF and PowerPoint (`.pptx`) documents into a single PDF in the order 
 
 | Format | Support | Engine |
 |--------|---------|--------|
-| **`.pdf`** | Native (faithful merge; see limitations) | Pure-Rust `lopdf` (`litemerge-core`) |
+| **`.pdf`** | Native (faithful merge; see limitations) | Pure-Rust `lopdf` (`deckbind-core`) |
 | **`.pptx`** | Native (offline, zero external tools) | Pure-Rust `office2pdf` (Typst) |
 | **`.ppt`** *(legacy binary)* | Not supported | Save as `.pptx` before importing |
 
@@ -37,7 +37,7 @@ It merges PDF and PowerPoint (`.pptx`) documents into a single PDF in the order 
 
 ## Conversion Notes & Known Limitations
 
-LiteMerge uses `office2pdf` `0.12.1` (`default-features = false`, omitting Typst's optional LaTeX/math font bundle to keep the executable compact while retaining Windows system font discovery, embedded PPTX font extraction, and bundled `Noto Sans` / `Noto Serif` / `Selawik` fallbacks).
+DeckBind uses `office2pdf` `0.12.1` (`default-features = false`, omitting Typst's optional LaTeX/math font bundle to keep the executable compact while retaining Windows system font discovery, embedded PPTX font extraction, and bundled `Noto Sans` / `Noto Serif` / `Selawik` fallbacks).
 
 - **Encrypted / password-protected files:** Rejected cleanly with a descriptive error message (`EncryptedFile` for `.pptx`; explicit `doc.is_encrypted()` guard for user-password-protected PDFs; preview error with external-open button). Owner-only PDFs with an empty user password can still be merged.
 - **PDF form & signature limits:** XFA forms, JavaScript actions that hardcode renamed field names, and cryptographic signatures cannot be reliably preserved across merges.
@@ -53,7 +53,7 @@ LiteMerge uses `office2pdf` `0.12.1` (`default-features = false`, omitting Typst
 
 | Crate | Purpose | License |
 |-------|---------|---------|
-| `litemerge-core` *(workspace)* | Non-GUI PDF merging, native `.pptx` conversion, page ranges & pipeline | MIT |
+| `deckbind-core` *(workspace)* | Non-GUI PDF merging, native `.pptx` conversion, page ranges & pipeline | MIT |
 | `eframe` (`glow`, `default_fonts`) | Native OpenGL desktop GUI | MIT / Apache-2.0 |
 | `hayro` (`embed-fonts`) | Offline in-app PDF page preview rasterizer | MIT / Apache-2.0 |
 | `lopdf` | PDF parsing, faithful merging & bookmarks | MIT |
@@ -78,7 +78,7 @@ d:\merger\
 │   ├── icon.ico / .png / .svg # Embedded Windows EXE, runtime & master vector icon
 │   ├── logo.svg              # Transparent brand mark
 │   └── screenshot.png        # Existing screenshot (placeholder above for fresh capture)
-├── crates\litemerge-core\    # Core library crate (zero GUI framework dependencies)
+├── crates\deckbind-core\    # Core library crate (zero GUI framework dependencies)
 │   ├── Cargo.toml
 │   └── src\
 │       ├── lib.rs            # Public re-exports
@@ -91,11 +91,11 @@ d:\merger\
 │   └── package-windows.ps1   # Tests, builds x64 release, verifies DLLs, packages zip + sha256
 ├── src\
 │   ├── app\
-│   │   ├── mod.rs            # LiteMergeApp state, sidebar, header, status bar, worker guards
+│   │   ├── mod.rs            # DeckBindApp state, sidebar, header, status bar, worker guards
 │   │   ├── workspace.rs      # Upload area, queue integration, output config, cancel/results
 │   │   ├── settings.rs       # Appearance, default output directory & engine info
 │   │   └── about.rs          # Brand showcase, architecture summary & shortcuts
-│   ├── files.rs              # Native rfd dialogs, OS launchers & re-exports from litemerge-core
+│   ├── files.rs              # Native rfd dialogs, OS launchers & re-exports from deckbind-core
 │   ├── icons.rs              # DPI-independent vector UI icons & brand mark
 │   ├── main.rs               # Native eframe entrypoint & viewport configuration
 │   ├── preview.rs            # In-app offline PDF preview modal (hayro)
@@ -113,7 +113,7 @@ d:\merger\
 
 ## Running & Installation
 
-Double-click `LiteMerge.exe` (inside `release\` or extracted from `LiteMerge-v1.1.0-windows-x64.zip`).
+Double-click `DeckBind.exe` (inside `release\` or extracted from `DeckBind-v1.1.0-windows-x64.zip`).
 
 - **No Rust or Cargo required.**
 - **No LibreOffice or Microsoft Office required.**
@@ -143,9 +143,9 @@ cargo test --workspace
 ```
 
 Outputs in `release\`:
-- `release\LiteMerge.exe` — standalone Windows x64 executable
-- `release\LiteMerge-v1.1.0-windows-x64.zip` — distributable archive (`LiteMerge.exe` + `README.txt`)
-- `release\LiteMerge-v1.1.0-windows-x64.zip.sha256` — SHA-256 checksum
+- `release\DeckBind.exe` — standalone Windows x64 executable
+- `release\DeckBind-v1.1.0-windows-x64.zip` — distributable archive (`DeckBind.exe` + `README.txt`)
+- `release\DeckBind-v1.1.0-windows-x64.zip.sha256` — SHA-256 checksum
 
 *(If an older 32-bit `C:\MinGW\bin` is on your `PATH`, exclude it and place `w64devkit\bin` and `%USERPROFILE%\.cargo\bin` ahead of it; `package-windows.ps1` does this automatically.)*
 
@@ -153,4 +153,4 @@ Outputs in `release\`:
 
 ## License
 
-LiteMerge is licensed under the [MIT License](LICENSE).
+DeckBind is licensed under the [MIT License](LICENSE).
