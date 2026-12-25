@@ -3,7 +3,7 @@ use eframe::egui::{
     self, Color32, CornerRadius, Painter, Pos2, Rect, Stroke, StrokeKind, Vec2, pos2,
 };
 
-/// LiteMerge minimalist wireframe convergence brand mark matching the app icon.
+/// DeckBind minimalist wireframe convergence brand mark matching the app icon.
 pub fn paint_logo(painter: &Painter, rect: Rect, p: ThemePalette) {
     painter.rect_filled(
         rect,
