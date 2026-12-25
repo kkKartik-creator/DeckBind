@@ -1,12 +1,14 @@
-# DeckBind – Lightweight PDF & PPTX Merger
+# DeckBind
 
-> **Preview**
-> - **Screenshot:** *Placeholder — add a fresh screenshot here (`assets/screenshot.png`).*
-> - **Demo GIF:** *Placeholder — record and add a short demo GIF here (`assets/demo.gif`).*
+Offline Windows desktop app for merging PDF and PowerPoint (`.pptx`) files into a single PDF, written in pure Rust with a native `eframe`/`egui` OpenGL interface — no LibreOffice, Microsoft Office, WebView2, Tauri, Electron, or internet connection required.
 
-**DeckBind** is an ultra-lightweight, offline-first Windows desktop application written in **pure Rust** with a native GUI (`eframe` / `egui` over OpenGL) — **no LibreOffice, no Microsoft Office, no WebView2, no Tauri, no Electron, and no browser runtime**.
+**Download:** [Latest release](https://github.com/kkKartik-creator/DeckBind/releases/latest) · [DeckBind-v1.2.1-windows-x64.zip](https://github.com/kkKartik-creator/DeckBind/releases/download/v1.2.1/DeckBind-v1.2.1-windows-x64.zip) (~17.8 MiB / `18,667,166` bytes zip; standalone `DeckBind.exe` is ~41.5 MiB / `43,482,112` bytes, bundling the `office2pdf`/Typst converter, fallback fonts, and `hayro` PDF rasterizer).
 
-It merges PDF and PowerPoint (`.pptx`) documents into a single PDF in the order you choose, using an in-process Rust PPTX-to-PDF engine powered by [`office2pdf`](https://github.com/developer0hye/office2pdf) (Typst), packaged as a single standalone Windows x64 executable.
+![DeckBind Document Workspace](assets/screenshot.png)
+
+## Demo
+
+![DeckBind UI walkthrough](assets/demo.gif)
 
 ---
 
@@ -14,38 +16,46 @@ It merges PDF and PowerPoint (`.pptx`) documents into a single PDF in the order 
 
 | Format | Support | Engine |
 |--------|---------|--------|
-| **`.pdf`** | Native (faithful merge; see limitations) | Pure-Rust `lopdf` (`deckbind-core`) |
-| **`.pptx`** | Native (offline, zero external tools) | Pure-Rust `office2pdf` (Typst) |
+| **`.pdf`** | Native merge (see limitations) | Pure-Rust `lopdf` (`deckbind-core`) |
+| **`.pptx`** | Native offline conversion | Pure-Rust `office2pdf` (Typst) |
 | **`.ppt`** *(legacy binary)* | Not supported | Save as `.pptx` before importing |
 
 ---
 
 ## Key Features
 
-- **Native `.pptx` Conversion**: Converts OOXML `.pptx` presentations directly inside the Rust process — no LibreOffice, Microsoft Office, subprocesses, or internet connection required.
-- **Faithful PDF Merging**: Merges PDFs via `lopdf` preserving page dimensions, rotation (direct and inherited), fonts, vectors, images, **nested bookmarks** (grouped under each document's title), **internal links and named destinations** (with collision disambiguation across both PDF 1.1 `/Dests` and PDF 1.2+ `/Names -> /Dests`), and **`AcroForm` fields** (with root field-name disambiguation so values are never merged).
-- **Per-File Page Ranges**: Select specific pages or ranges per queued `.pdf` or `.pptx` (e.g., `1-3,5`), with inline validation before merging and automatic bookmark/field pruning for excluded pages.
-- **Cancel Support**: Cancel an in-progress merge cleanly via the **Cancel** button. No partial output file is written, and temporary files are removed automatically.
-- **Mixed Merge**: Combine `.pdf` and `.pptx` files together in any sequence.
-- **In-App PDF Preview**: Click any queued `.pdf` row (or right-click → **Preview PDF**) to preview pages offline via `hayro` with pagination and zoom.
-- **Drag & Drop Reordering**: Drag files from Windows Explorer to import; reorder the queue with the drag handle, up/down controls, or right-click menu.
-- **Safe Output Handling**: Never modifies input files; auto-numbers output (`name (1).pdf`, `name (2).pdf`, …) when a file already exists; handles Unicode filenames safely; catches worker/converter panics cleanly so the UI never hangs.
-- **Monochromatic Dark & Light Themes**: Futuristic wireframe dark theme (`#090909` / `#171717` / `#EDEDED`) with matching light and system modes in Settings (`Ctrl+,`).
-- **Offline & Private**: 100% local processing; zero telemetry, accounts, cloud APIs, subprocesses, or background services.
+- **Native `.pptx` Conversion**: Converts OOXML `.pptx` presentations in-process with no external Office install, subprocesses, or network calls.
+- **Faithful PDF Merging**: Preserves page dimensions, rotation (direct and inherited), fonts, vectors, images, nested bookmarks (grouped under each file's title), internal links and named destinations (across PDF 1.1 `/Dests` and PDF 1.2+ `/Names -> /Dests`), and `AcroForm` fields without merging colliding field values.
+- **Per-File Page Ranges**: Select specific pages or ranges per queued `.pdf` or `.pptx` (e.g., `1-3,5`), with inline validation before merging and automatic pruning of excluded bookmarks, links, and form fields.
+- **Cooperative Cancellation**: Cancel an in-progress merge via the **Cancel** button. Processing stops between files and before writing the output PDF, leaving no partial output file; temporary files are cleaned up on drop.
+- **Mixed Merge & Reordering**: Import via Windows Explorer drag-and-drop or **Browse Files**; reorder `.pdf` and `.pptx` entries together via drag handle, up/down buttons, or context menu.
+- **In-App PDF Preview**: Click any queued `.pdf` row (or right-click → **Preview PDF**) to inspect pages offline via `hayro` with pagination and zoom.
+- **Safe Output Handling**: Never modifies input files; auto-numbers output (`name (1).pdf`, `name (2).pdf`, …) on collisions; handles Unicode filenames safely; catches converter/worker panics via `catch_unwind` so the UI never freezes.
+- **Dark, Light & System Themes**: Switch themes in the sidebar or Settings (`Ctrl+,`).
+- **Offline & Local**: Zero telemetry, accounts, cloud APIs, or background services.
+
+---
+
+## Engineering Challenges
+
+### 1. Merging bookmarks, named destinations, and `AcroForm` fields without collisions
+Building a new PDF catalog from scratch drops navigation and form data, while naively copying catalogs merges unrelated objects with the same names. In [`crates/deckbind-core/src/merger.rs`](crates/deckbind-core/src/merger.rs), DeckBind materializes inherited page attributes (`MediaBox`, `CropBox`, `Resources`, `Rotate`) before renumbering objects so page layout survives reparenting; nests each input's outline tree under a per-file wrapper bookmark while rewriting sibling links and subtree counts; collects both PDF 1.1 `/Dests` and PDF 1.2+ `/Names -> /Dests` name trees, disambiguating colliding keys (including UTF-16BE strings) and rewriting every `/Dest` and `/GoTo /D` reference; and merges `/AcroForm` `/Fields`, `/DR`, `/DA`, `/CO`, and `/NeedAppearances` while renaming colliding root `/T` fields so separate form values are never combined.
+
+### 2. Preventing excluded pages from leaking in page-range merges
+When a user selects a subset of pages (e.g., `1,3` from a 3-page PDF), omitting page 2 from `/Pages /Kids` is not enough: indirect references from surviving annotations, bookmarks, or form arrays can keep the excluded page's content stream reachable and recoverable inside the output file. DeckBind tracks every omitted page and its `/Annots` in `removed_ids`, promotes surviving child bookmarks when a parent targeted an excluded page, scrubs dangling references and `/Dest`/`/A` dict keys across remaining objects, strips excluded entries from `Annots`, `Fields`, `Kids`, and `CO`, and runs `prune_objects()` before saving. Verified by [`crates/deckbind-core/tests/page_range_leak.rs`](crates/deckbind-core/tests/page_range_leak.rs).
 
 ---
 
 ## Conversion Notes & Known Limitations
 
-DeckBind uses `office2pdf` `0.12.1` (`default-features = false`, omitting Typst's optional LaTeX/math font bundle to keep the executable compact while retaining Windows system font discovery, embedded PPTX font extraction, and bundled `Noto Sans` / `Noto Serif` / `Selawik` fallbacks).
+DeckBind uses `office2pdf` `0.12.1` (`default-features = false`, omitting Typst's optional LaTeX/math font bundle while keeping Windows system font discovery, embedded PPTX font extraction, and bundled `Noto Sans` / `Noto Serif` / `Selawik` fallbacks).
 
-- **Encrypted / password-protected files:** Rejected cleanly with a descriptive error message (`EncryptedFile` for `.pptx`; explicit `doc.is_encrypted()` guard for user-password-protected PDFs; preview error with external-open button). Owner-only PDFs with an empty user password can still be merged.
-- **PDF form & signature limits:** XFA forms, JavaScript actions that hardcode renamed field names, and cryptographic signatures cannot be reliably preserved across merges.
-- **Cooperative cancellation:** Because `office2pdf` converts a single presentation synchronously, clicking **Cancel** stops processing between files and before writing the final merged PDF.
+- **Encrypted / password-protected files:** Rejected with a descriptive error (`EncryptedFile` for `.pptx`; explicit `doc.is_encrypted()` guard for user-password-protected PDFs; preview error with external-open option). Owner-only PDFs with an empty user password can still be merged.
+- **PDF form & signature limits:** XFA forms, JavaScript actions hardcoding renamed field names, and cryptographic signatures cannot be reliably preserved across merges.
+- **Cooperative cancellation:** Because `office2pdf` converts a single presentation synchronously, **Cancel** takes effect between files and before writing the output PDF.
 - **Legacy `.ppt` (OLE2 binary):** Unsupported. Save the presentation as `.pptx` first.
-- **Preview CMap limits:** `hayro` is built with `embed-fonts` only (without `embed-cmaps`) to keep the executable compact; rare CJK or special-encoding PDFs may miss glyphs in preview (use **Open** for full viewer fidelity).
-- **Dynamic elements:** Slide animations, transitions, and embedded audio/video are not rendered in static PDF output.
-- **Complex formatting & fonts:** Uninstalled exotic fonts fall back to system/bundled faces (with non-fatal warnings shown in the UI). Math equations may require a math font installed on Windows if unembedded. Some complex SmartArt, 3D effects, or chart styles can render partially and emit warnings.
+- **Preview CMap limits:** `hayro` is built with `embed-fonts` only (without `embed-cmaps`) to keep binary size down; rare CJK or special-encoding PDFs may miss glyphs in preview (use **Open** for full viewer fidelity).
+- **Dynamic elements & complex formatting:** Slide animations, transitions, and embedded audio/video are not rendered. Uninstalled fonts fall back to system/bundled faces with non-fatal warnings. Math equations may need a math font installed on Windows if unembedded. Some SmartArt, 3D effects, or chart styles can render partially and emit warnings.
 
 ---
 
@@ -56,7 +66,7 @@ DeckBind uses `office2pdf` `0.12.1` (`default-features = false`, omitting Typst'
 | `deckbind-core` *(workspace)* | Non-GUI PDF merging, native `.pptx` conversion, page ranges & pipeline | MIT |
 | `eframe` (`glow`, `default_fonts`) | Native OpenGL desktop GUI | MIT / Apache-2.0 |
 | `hayro` (`embed-fonts`) | Offline in-app PDF page preview rasterizer | MIT / Apache-2.0 |
-| `lopdf` | PDF parsing, faithful merging & bookmarks | MIT |
+| `lopdf` | PDF parsing, merging & bookmarks | MIT |
 | `office2pdf` (`default-features = false`) | Pure-Rust `.pptx` → PDF conversion | Apache-2.0 |
 | `rfd` | Native Windows Open/Save/Folder dialogs | MIT |
 | `tempfile` | RAII temporary directories | MIT / Apache-2.0 |
@@ -68,41 +78,44 @@ DeckBind uses `office2pdf` `0.12.1` (`default-features = false`, omitting Typst'
 ## Project Structure
 
 ```
-d:\merger\
-├── .github\workflows\
+DeckBind/
+├── .github/workflows/
 │   ├── ci.yml                # Windows CI: fmt, clippy -D warnings, test, cargo audit
 │   └── release.yml           # Tag-triggered (v*) Windows x64 zip + SHA-256 release
-├── assets\
-│   ├── icons\                # Multi-size PNG icons (16×16 to 256×256)
+├── assets/
+│   ├── icons/                # Multi-size PNG icons (16×16 to 256×256)
 │   ├── favicon.ico / .png    # Favicons
 │   ├── icon.ico / .png / .svg # Embedded Windows EXE, runtime & master vector icon
 │   ├── logo.svg              # Transparent brand mark
-│   └── screenshot.png        # Existing screenshot (placeholder above for fresh capture)
-├── crates\deckbind-core\    # Core library crate (zero GUI framework dependencies)
+│   ├── demo.gif              # UI walkthrough GIF
+│   └── screenshot.png        # Application screenshot
+├── crates/deckbind-core/     # Core library crate (zero GUI framework dependencies)
 │   ├── Cargo.toml
-│   └── src\
-│       ├── lib.rs            # Public re-exports
-│       ├── converter.rs      # Native office2pdf PPTX converter (with panic guard)
-│       ├── converter_tests.rs # Automated PPTX conversion & rejection test suite
-│       ├── merger.rs         # Faithful PDF merging, page filtering & cancellation
-│       ├── page_range.rs     # 1-based page range parser & syntax validator
-│       └── pipeline.rs       # End-to-end merge pipeline, page counts & Unicode paths
-├── scripts\
+│   ├── src/
+│   │   ├── lib.rs            # Public re-exports
+│   │   ├── converter.rs      # Native office2pdf PPTX converter (with panic guard)
+│   │   ├── converter_tests.rs # Automated PPTX conversion & rejection test suite
+│   │   ├── merger.rs         # Faithful PDF merging, page filtering & cancellation
+│   │   ├── page_range.rs     # 1-based page range parser & syntax validator
+│   │   └── pipeline.rs       # End-to-end merge pipeline, page counts & Unicode paths
+│   └── tests/
+│       └── page_range_leak.rs # Regression test verifying excluded pages do not leak
+├── scripts/
 │   └── package-windows.ps1   # Tests, builds x64 release, verifies DLLs, packages zip + sha256
-├── src\
-│   ├── app\
+├── src/
+│   ├── app/
 │   │   ├── mod.rs            # DeckBindApp state, sidebar, header, status bar, worker guards
 │   │   ├── workspace.rs      # Upload area, queue integration, output config, cancel/results
 │   │   ├── settings.rs       # Appearance, default output directory & engine info
-│   │   └── about.rs          # Brand showcase, architecture summary & shortcuts
+│   │   └── about.rs          # Version info, architecture summary & shortcuts
 │   ├── files.rs              # Native rfd dialogs, OS launchers & re-exports from deckbind-core
 │   ├── icons.rs              # DPI-independent vector UI icons & brand mark
 │   ├── main.rs               # Native eframe entrypoint & viewport configuration
 │   ├── preview.rs            # In-app offline PDF preview modal (hayro)
 │   ├── queue.rs              # Animated 3-row document queue with DnD & page-range inputs
-│   ├── theme.rs              # Monochromatic dark/light design system & font loader
+│   ├── theme.rs              # Dark/light design system & font loader
 │   └── wireframe.rs          # Subtle corner wireframe & convergence painters
-├── .cargo\config.toml        # Static CRT (MSVC) & --exclude-all-symbols (GNU)
+├── .cargo/config.toml        # Static CRT (MSVC) & --exclude-all-symbols (GNU)
 ├── build.rs                  # Embeds icon, version metadata & Windows 10/11 DPI manifest
 ├── Cargo.toml                # Cargo workspace root
 ├── CHANGELOG.md              # Release history
@@ -113,11 +126,11 @@ d:\merger\
 
 ## Running & Installation
 
-Double-click `DeckBind.exe` (inside `release\` or extracted from `DeckBind-v1.2.1-windows-x64.zip`).
+Download and extract `DeckBind-v1.2.1-windows-x64.zip` from [GitHub Releases](https://github.com/kkKartik-creator/DeckBind/releases/latest), then double-click `DeckBind.exe`.
 
-- **No Rust or Cargo required.**
-- **No LibreOffice or Microsoft Office required.**
-- **No WebView2 or VC++ Redistributable required.**
+- No Rust or Cargo required.
+- No LibreOffice or Microsoft Office required.
+- No WebView2 or VC++ Redistributable required.
 
 ---
 
@@ -131,7 +144,8 @@ Double-click `DeckBind.exe` (inside `release\` or extracted from `DeckBind-v1.2.
 ### Commands
 
 ```powershell
-cd d:\merger
+git clone https://github.com/kkKartik-creator/DeckBind.git
+cd DeckBind
 
 # Run formatting, lints, and all workspace tests
 cargo fmt --all -- --check
@@ -142,10 +156,10 @@ cargo test --workspace
 .\scripts\package-windows.ps1
 ```
 
-Outputs in `release\`:
-- `release\DeckBind.exe` — standalone Windows x64 executable
-- `release\DeckBind-v1.2.1-windows-x64.zip` — distributable archive (`DeckBind.exe` + `README.txt`)
-- `release\DeckBind-v1.2.1-windows-x64.zip.sha256` — SHA-256 checksum
+Outputs in `release/`:
+- `release/DeckBind.exe` — standalone Windows x64 executable (~41.5 MiB / `43,482,112` bytes)
+- `release/DeckBind-v1.2.1-windows-x64.zip` — distributable archive (`DeckBind.exe` + `README.txt`, ~17.8 MiB)
+- `release/DeckBind-v1.2.1-windows-x64.zip.sha256` — SHA-256 checksum
 
 *(If an older 32-bit `C:\MinGW\bin` is on your `PATH`, exclude it and place `w64devkit\bin` and `%USERPROFILE%\.cargo\bin` ahead of it; `package-windows.ps1` does this automatically.)*
 
