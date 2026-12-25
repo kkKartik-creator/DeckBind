@@ -273,18 +273,18 @@ pub fn configure_fonts(ctx: &egui::Context) {
     for file in CANDIDATES {
         for dir in &dirs {
             let candidate = dir.join(file);
-            if candidate.is_file() {
-                if let Ok(bytes) = std::fs::read(&candidate) {
-                    ctx.add_font(FontInsert::new(
-                        "ui-sans",
-                        FontData::from_owned(bytes),
-                        vec![InsertFontFamily {
-                            family: FontFamily::Proportional,
-                            priority: FontPriority::Highest,
-                        }],
-                    ));
-                    return;
-                }
+            if candidate.is_file()
+                && let Ok(bytes) = std::fs::read(&candidate)
+            {
+                ctx.add_font(FontInsert::new(
+                    "ui-sans",
+                    FontData::from_owned(bytes),
+                    vec![InsertFontFamily {
+                        family: FontFamily::Proportional,
+                        priority: FontPriority::Highest,
+                    }],
+                ));
+                return;
             }
         }
     }
