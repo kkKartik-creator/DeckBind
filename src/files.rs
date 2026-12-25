@@ -14,12 +14,6 @@ pub struct FileInfo {
     pub is_presentation: bool,
 }
 
-impl FileInfo {
-    pub fn is_legacy_ppt(&self) -> bool {
-        self.extension == "ppt"
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct MergeSummary {
     pub output_path: PathBuf,
@@ -82,9 +76,9 @@ pub fn parse_file_info(path: &Path) -> Option<FileInfo> {
         .to_ascii_lowercase();
 
     let is_pdf = ext == "pdf";
-    let is_ppt = ext == "ppt" || ext == "pptx";
+    let is_pptx = ext == "pptx";
 
-    if !is_pdf && !is_ppt {
+    if !is_pdf && !is_pptx {
         return None;
     }
 
@@ -103,7 +97,7 @@ pub fn parse_file_info(path: &Path) -> Option<FileInfo> {
         size,
         size_formatted,
         extension: ext,
-        is_presentation: is_ppt,
+        is_presentation: is_pptx,
     })
 }
 
@@ -113,7 +107,6 @@ pub fn pick_input_files() -> Vec<FileInfo> {
         .add_filter("Supported Documents (*.pdf, *.pptx)", &["pdf", "pptx"])
         .add_filter("PDF Documents (*.pdf)", &["pdf"])
         .add_filter("PowerPoint Presentations (*.pptx)", &["pptx"])
-        .add_filter("Legacy PowerPoint (*.ppt, optional fallback)", &["ppt"])
         .add_filter("All Files (*.*)", &["*"])
         .pick_files();
 
@@ -280,24 +273,10 @@ where
             warnings.extend(output.warnings);
             resolved_pdf_paths.push(output.pdf_path);
         } else if ext == "ppt" {
-            on_progress(
-                fraction,
-                format!(
-                    "[{}/{}] Converting legacy '{}'...",
-                    i + 1,
-                    total_files,
-                    file_name
-                ),
-            );
-
-            let sub_dir = temp_dir.path().join(format!("ppt_{i}"));
-            std::fs::create_dir_all(&sub_dir).map_err(|e| {
-                PipelineError::Failed(format!("Failed to create conversion temp folder: {e}"))
-            })?;
-
-            let output = converter::convert_presentation(input_path, &sub_dir)?;
-            warnings.extend(output.warnings);
-            resolved_pdf_paths.push(output.pdf_path);
+            return Err(PipelineError::UnsupportedFormat(
+                "Legacy .ppt format is not supported. Save the file as .pptx and try again."
+                    .to_string(),
+            ));
         } else if ext == "pdf" {
             on_progress(
                 fraction,
@@ -311,8 +290,7 @@ where
             resolved_pdf_paths.push(input_path.clone());
         } else {
             return Err(PipelineError::UnsupportedFormat(format!(
-                "Unsupported file format for '{}'. Only .pdf and .pptx are natively supported (legacy .ppt requires optional LibreOffice fallback).",
-                file_name
+                "Unsupported file format for '{file_name}'. Only .pdf and .pptx files are supported."
             )));
         }
     }
