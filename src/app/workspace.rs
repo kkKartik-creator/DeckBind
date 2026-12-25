@@ -677,11 +677,10 @@ impl LiteMergeApp {
                                     .stroke(Stroke::new(1.0, p.border))
                                     .corner_radius(RADIUS_SM)
                                     .min_size(Vec2::new(86.0, 26.0));
-                                    if ui.add(folder_btn).clicked() {
-                                        if let Err(e) = open_containing_folder(&summary.output_path)
-                                        {
-                                            open_err = Some(e);
-                                        }
+                                    if ui.add(folder_btn).clicked()
+                                        && let Err(e) = open_containing_folder(&summary.output_path)
+                                    {
+                                        open_err = Some(e);
                                     }
 
                                     let (pdf_r, pdf_resp) = ui
@@ -710,10 +709,10 @@ impl LiteMergeApp {
                                     if hov {
                                         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
                                     }
-                                    if pdf_resp.clicked() {
-                                        if let Err(e) = open_file_in_os(&summary.output_path) {
-                                            open_err = Some(e);
-                                        }
+                                    if pdf_resp.clicked()
+                                        && let Err(e) = open_file_in_os(&summary.output_path)
+                                    {
+                                        open_err = Some(e);
                                     }
                                 });
                             });
