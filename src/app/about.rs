@@ -1,10 +1,10 @@
-use super::LiteMergeApp;
+use super::DeckBindApp;
 use crate::icons;
 use crate::theme::{FONT_BADGE, FONT_BODY, FONT_META, FONT_TITLE, RADIUS_LG};
 use crate::wireframe;
 use eframe::egui::{self, Align, Frame, Layout, Margin, RichText, Sense, Stroke, Vec2, vec2};
 
-impl LiteMergeApp {
+impl DeckBindApp {
     pub(super) fn render_about_view(&self, ui: &mut egui::Ui) {
         let p = self.palette;
         ui.spacing_mut().item_spacing.y = 14.0;
@@ -25,7 +25,7 @@ impl LiteMergeApp {
                     icons::paint_logo(ui.painter(), logo_r, p);
                     ui.add_space(12.0);
                     ui.label(
-                        RichText::new("LiteMerge")
+                        RichText::new("DeckBind")
                             .size(FONT_TITLE + 2.0)
                             .strong()
                             .color(p.text_primary),
