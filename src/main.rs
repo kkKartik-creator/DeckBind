@@ -3,7 +3,6 @@
 mod app;
 mod converter;
 mod files;
-mod libreoffice;
 mod merger;
 
 use eframe::egui;
