@@ -1,12 +1,13 @@
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=assets/icon.ico");
+    println!("cargo:rerun-if-changed=assets/icon.png");
 
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut res = winresource::WindowsResource::new();
         res.set_icon("assets/icon.ico")
             .set("ProductName", "LiteMerge")
-            .set("FileDescription", "LiteMerge - Lightweight PDF & PPTX Merger")
+            .set("FileDescription", "LiteMerge - Precision in Every Merge (PDF & PPTX Merger)")
             .set("OriginalFilename", "LiteMerge.exe")
             .set("InternalName", "LiteMerge")
             .set("CompanyName", "LiteMerge")
@@ -19,7 +20,7 @@ fn main() {
     name="LiteMerge.App"
     type="win32"
   />
-  <description>LiteMerge - Lightweight PDF &amp; PPTX Merger</description>
+  <description>LiteMerge - Precision in Every Merge (PDF &amp; PPTX Merger)</description>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
       <requestedPrivileges>
