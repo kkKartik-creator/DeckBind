@@ -1,5 +1,6 @@
-use crate::libreoffice::convert_presentation_to_pdf;
+use crate::converter::{self, ConversionError};
 use crate::merger::merge_pdf_files;
+use std::fmt;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone)]
@@ -13,6 +14,12 @@ pub struct FileInfo {
     pub is_presentation: bool,
 }
 
+impl FileInfo {
+    pub fn is_legacy_ppt(&self) -> bool {
+        self.extension == "ppt"
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct MergeSummary {
     pub output_path: PathBuf,
@@ -20,6 +27,31 @@ pub struct MergeSummary {
     #[allow(dead_code)]
     pub file_size: u64,
     pub file_size_formatted: String,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug)]
+pub enum PipelineError {
+    UnsupportedFormat(String),
+    Failed(String),
+}
+
+impl fmt::Display for PipelineError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnsupportedFormat(msg) | Self::Failed(msg) => f.write_str(msg),
+        }
+    }
+}
+
+impl From<ConversionError> for PipelineError {
+    fn from(err: ConversionError) -> Self {
+        if err.is_unsupported_format() {
+            Self::UnsupportedFormat(err.to_string())
+        } else {
+            Self::Failed(err.to_string())
+        }
+    }
 }
 
 pub fn format_file_size(bytes: u64) -> String {
@@ -78,12 +110,10 @@ pub fn parse_file_info(path: &Path) -> Option<FileInfo> {
 pub fn pick_input_files() -> Vec<FileInfo> {
     let files = rfd::FileDialog::new()
         .set_title("Select PDF or Presentation Files")
-        .add_filter(
-            "Supported Documents (*.pdf, *.ppt, *.pptx)",
-            &["pdf", "ppt", "pptx"],
-        )
+        .add_filter("Supported Documents (*.pdf, *.pptx)", &["pdf", "pptx"])
         .add_filter("PDF Documents (*.pdf)", &["pdf"])
-        .add_filter("PowerPoint Presentations (*.ppt, *.pptx)", &["ppt", "pptx"])
+        .add_filter("PowerPoint Presentations (*.pptx)", &["pptx"])
+        .add_filter("Legacy PowerPoint (*.ppt, optional fallback)", &["ppt"])
         .add_filter("All Files (*.*)", &["*"])
         .pick_files();
 
@@ -167,16 +197,20 @@ pub fn run_merge_pipeline<F>(
     file_paths: &[PathBuf],
     output_path: &Path,
     on_progress: F,
-) -> Result<MergeSummary, String>
+) -> Result<MergeSummary, PipelineError>
 where
     F: Fn(f32, String),
 {
     if file_paths.is_empty() {
-        return Err("No files selected for merging.".to_string());
+        return Err(PipelineError::Failed(
+            "No files selected for merging.".to_string(),
+        ));
     }
 
     if output_path.as_os_str().is_empty() || output_path.to_string_lossy().trim().is_empty() {
-        return Err("Please choose an output file location.".to_string());
+        return Err(PipelineError::Failed(
+            "Please choose an output file location.".to_string(),
+        ));
     }
 
     let resolved_output = unique_output_path(output_path);
@@ -184,23 +218,33 @@ where
     // Guard against overwriting any input file
     for src in file_paths {
         if paths_match(src, &resolved_output) {
-            return Err("Output file path cannot be the same as an input file.".to_string());
+            return Err(PipelineError::Failed(
+                "Output file path cannot be the same as an input file.".to_string(),
+            ));
         }
     }
 
-    // Temporary directory for PPT/PPTX conversions; removed automatically on drop
+    // Temporary directory for presentation conversions; removed automatically on drop
     let temp_dir = tempfile::Builder::new()
         .prefix("litemerge_temp_")
         .tempdir()
-        .map_err(|e| format!("Failed to create temporary processing directory: {e}"))?;
+        .map_err(|e| {
+            PipelineError::Failed(format!(
+                "Failed to create temporary processing directory: {e}"
+            ))
+        })?;
 
     let total_files = file_paths.len();
     let mut resolved_pdf_paths: Vec<PathBuf> = Vec::with_capacity(total_files);
+    let mut warnings: Vec<String> = Vec::new();
 
     // Step 1: Pre-process files (convert presentations in isolated subdirectories)
     for (i, input_path) in file_paths.iter().enumerate() {
         if !input_path.is_file() {
-            return Err(format!("File does not exist: {}", input_path.display()));
+            return Err(PipelineError::Failed(format!(
+                "File does not exist: {}",
+                input_path.display()
+            )));
         }
 
         let file_name = input_path
@@ -216,11 +260,11 @@ where
 
         let fraction = (i as f32 / total_files as f32) * 0.5;
 
-        if ext == "ppt" || ext == "pptx" {
+        if ext == "pptx" {
             on_progress(
                 fraction,
                 format!(
-                    "[{}/{}] Converting '{}' via LibreOffice...",
+                    "[{}/{}] Converting '{}' (native PPTX engine)...",
                     i + 1,
                     total_files,
                     file_name
@@ -228,11 +272,32 @@ where
             );
 
             let sub_dir = temp_dir.path().join(format!("ppt_{i}"));
-            std::fs::create_dir_all(&sub_dir)
-                .map_err(|e| format!("Failed to create conversion temp folder: {e}"))?;
+            std::fs::create_dir_all(&sub_dir).map_err(|e| {
+                PipelineError::Failed(format!("Failed to create conversion temp folder: {e}"))
+            })?;
 
-            let converted_pdf = convert_presentation_to_pdf(input_path, &sub_dir)?;
-            resolved_pdf_paths.push(converted_pdf);
+            let output = converter::convert_pptx_native(input_path, &sub_dir)?;
+            warnings.extend(output.warnings);
+            resolved_pdf_paths.push(output.pdf_path);
+        } else if ext == "ppt" {
+            on_progress(
+                fraction,
+                format!(
+                    "[{}/{}] Converting legacy '{}'...",
+                    i + 1,
+                    total_files,
+                    file_name
+                ),
+            );
+
+            let sub_dir = temp_dir.path().join(format!("ppt_{i}"));
+            std::fs::create_dir_all(&sub_dir).map_err(|e| {
+                PipelineError::Failed(format!("Failed to create conversion temp folder: {e}"))
+            })?;
+
+            let output = converter::convert_presentation(input_path, &sub_dir)?;
+            warnings.extend(output.warnings);
+            resolved_pdf_paths.push(output.pdf_path);
         } else if ext == "pdf" {
             on_progress(
                 fraction,
@@ -245,10 +310,10 @@ where
             );
             resolved_pdf_paths.push(input_path.clone());
         } else {
-            return Err(format!(
-                "Unsupported file format for '{}'. Only PDF, PPT, and PPTX files are supported.",
+            return Err(PipelineError::UnsupportedFormat(format!(
+                "Unsupported file format for '{}'. Only .pdf and .pptx are natively supported (legacy .ppt requires optional LibreOffice fallback).",
                 file_name
-            ));
+            )));
         }
     }
 
@@ -262,7 +327,8 @@ where
             let pct = 0.6 + ((step_idx as f32 / total_steps.max(1) as f32) * 0.35);
             on_progress(pct.min(0.95), msg.to_string());
         },
-    )?;
+    )
+    .map_err(PipelineError::Failed)?;
 
     let out_name = resolved_output
         .file_name()
@@ -278,6 +344,7 @@ where
         total_pages,
         file_size,
         file_size_formatted: format_file_size(file_size),
+        warnings,
     })
 }
 
