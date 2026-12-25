@@ -1,10 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
-mod converter;
 mod files;
 mod icons;
-mod merger;
 mod preview;
 mod queue;
 mod theme;
