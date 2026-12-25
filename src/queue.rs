@@ -197,22 +197,31 @@ fn page_count_label(file: &FileInfo) -> Option<String> {
     Some(format!("{count} {unit}"))
 }
 
+struct RowColors {
+    bg: Color32,
+    border: Color32,
+    handle: Color32,
+}
+
+struct IconBtnStyle {
+    hover_bg: Color32,
+    border_hover: Color32,
+}
+
 fn paint_row_visuals(
     painter: &egui::Painter,
     rect: Rect,
     display_order: usize,
     file: &FileInfo,
     p: ThemePalette,
-    bg: Color32,
-    border: Color32,
-    handle_color: Color32,
+    colors: RowColors,
     actions_width: f32,
 ) {
-    painter.rect_filled(rect, CornerRadius::same(RADIUS_SM + 2), bg);
+    painter.rect_filled(rect, CornerRadius::same(RADIUS_SM + 2), colors.bg);
     painter.rect_stroke(
         rect,
         CornerRadius::same(RADIUS_SM + 2),
-        Stroke::new(1.0, border),
+        Stroke::new(1.0, colors.border),
         StrokeKind::Inside,
     );
 
@@ -221,7 +230,7 @@ fn paint_row_visuals(
         pos2(rect.left() + 6.0, rect.top()),
         vec2(20.0, rect.height()),
     );
-    icons::paint_drag_handle(painter, handle_rect, handle_color);
+    icons::paint_drag_handle(painter, handle_rect, colors.handle);
 
     // Order number
     let order_pos = pos2(rect.left() + 40.0, rect.center().y);
@@ -314,8 +323,7 @@ fn paint_icon_button(
     id: Id,
     enabled: bool,
     tooltip: &str,
-    hover_bg: Color32,
-    border_hover: Color32,
+    style: IconBtnStyle,
     draw_icon: impl FnOnce(&egui::Painter, Rect, bool),
 ) -> egui::Response {
     let sense = if enabled {
@@ -329,16 +337,16 @@ fn paint_icon_button(
 
     if is_hovered || is_down {
         let bg = if is_down {
-            hover_bg.gamma_multiply(1.3)
+            style.hover_bg.gamma_multiply(1.3)
         } else {
-            hover_bg
+            style.hover_bg
         };
         ui.painter()
             .rect_filled(rect, CornerRadius::same(RADIUS_SM - 1), bg);
         ui.painter().rect_stroke(
             rect,
             CornerRadius::same(RADIUS_SM - 1),
-            Stroke::new(1.0, border_hover),
+            Stroke::new(1.0, style.border_hover),
             StrokeKind::Inside,
         );
     }
@@ -559,9 +567,9 @@ pub fn render_document_queue(
                 let active_drop_slot = drag.drop_slot.unwrap_or(0);
                 let actions_w = 88.0;
 
-                for idx in 0..count {
-                    let item_id = queue.items[idx].id;
-                    let file = queue.items[idx].info.clone();
+                for (idx, queued) in queue.items.iter().enumerate() {
+                    let item_id = queued.id;
+                    let file = queued.info.clone();
                     let is_dragged = drag_from_idx == Some(idx);
 
                     let target_offset = match drag_from_idx {
@@ -628,9 +636,11 @@ pub fn render_document_queue(
                         idx + 1,
                         &file,
                         p,
-                        row_bg,
-                        row_border,
-                        handle_color,
+                        RowColors {
+                            bg: row_bg,
+                            border: row_border,
+                            handle: handle_color,
+                        },
                         actions_w,
                     );
 
@@ -761,8 +771,10 @@ pub fn render_document_queue(
                         Id::unique(("queue_up", item_id)),
                         up_enabled,
                         "Move up",
-                        p.surface_hover,
-                        p.border,
+                        IconBtnStyle {
+                            hover_bg: p.surface_hover,
+                            border_hover: p.border,
+                        },
                         |painter, r, hov| {
                             let c = if !up_enabled {
                                 p.text_muted.gamma_multiply(0.35)
@@ -785,8 +797,10 @@ pub fn render_document_queue(
                         Id::unique(("queue_down", item_id)),
                         down_enabled,
                         "Move down",
-                        p.surface_hover,
-                        p.border,
+                        IconBtnStyle {
+                            hover_bg: p.surface_hover,
+                            border_hover: p.border,
+                        },
                         |painter, r, hov| {
                             let c = if !down_enabled {
                                 p.text_muted.gamma_multiply(0.35)
@@ -809,8 +823,10 @@ pub fn render_document_queue(
                         Id::unique(("queue_rm", item_id)),
                         !disabled,
                         "Remove file",
-                        p.error_bg,
-                        p.error_border,
+                        IconBtnStyle {
+                            hover_bg: p.error_bg,
+                            border_hover: p.error_border,
+                        },
                         |painter, r, hov| {
                             let c = if disabled {
                                 p.text_muted.gamma_multiply(0.35)
@@ -886,9 +902,11 @@ pub fn render_document_queue(
                     from_idx + 1,
                     &file,
                     p,
-                    p.surface_hover,
-                    p.accent,
-                    p.accent,
+                    RowColors {
+                        bg: p.surface_hover,
+                        border: p.accent,
+                        handle: p.accent,
+                    },
                     88.0,
                 );
             });
@@ -1278,6 +1296,8 @@ mod tests {
 
     #[test]
     fn test_min_visible_rows_height_fits_three_rows() {
-        assert!(MIN_VISIBLE_ROWS_HEIGHT >= 3.0 * ROW_HEIGHT + 2.0 * ROW_GAP);
+        const {
+            assert!(MIN_VISIBLE_ROWS_HEIGHT >= 3.0 * ROW_HEIGHT + 2.0 * ROW_GAP);
+        }
     }
 }
