@@ -262,10 +262,10 @@ impl LiteMergeApp {
             if self.output_dir.trim().is_empty() {
                 if let Some(default_dir) = &self.default_output_dir {
                     self.output_dir = default_dir.to_string_lossy().to_string();
-                } else if let Some(first) = self.queue.items().first() {
-                    if let Some(parent) = first.info.path.parent() {
-                        self.output_dir = parent.to_string_lossy().to_string();
-                    }
+                } else if let Some(first) = self.queue.items().first()
+                    && let Some(parent) = first.info.path.parent()
+                {
+                    self.output_dir = parent.to_string_lossy().to_string();
                 }
             }
         } else if rejected_count > 0 {
