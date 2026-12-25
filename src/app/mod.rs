@@ -20,6 +20,8 @@ use eframe::egui::{
 };
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 enum WorkerEvent {
@@ -63,6 +65,7 @@ enum ResultPanel {
         summary: MergeSummary,
         doc_count: usize,
     },
+    Cancelled,
     Error {
         title: String,
         message: String,
@@ -96,6 +99,8 @@ pub struct LiteMergeApp {
     output_filename: String,
     engine_status: EngineStatus,
     is_merging: bool,
+    cancel_flag: Option<Arc<AtomicBool>>,
+    cancel_requested: bool,
     dialog_busy: bool,
     progress: f32,
     progress_step: String,
@@ -127,6 +132,8 @@ impl LiteMergeApp {
             output_filename: "merged_document.pdf".to_string(),
             engine_status: EngineStatus::Ready,
             is_merging: false,
+            cancel_flag: None,
+            cancel_requested: false,
             dialog_busy: false,
             progress: 0.0,
             progress_step: String::new(),
@@ -181,6 +188,8 @@ impl LiteMergeApp {
                 }
                 WorkerEvent::MergeFinished(result) => {
                     self.is_merging = false;
+                    self.cancel_flag = None;
+                    self.cancel_requested = false;
                     match result {
                         Ok(summary) => {
                             self.engine_status = EngineStatus::Success;
@@ -192,6 +201,12 @@ impl LiteMergeApp {
                                 doc_count: self.queue.len(),
                                 summary,
                             });
+                        }
+                        Err(PipelineError::Cancelled) => {
+                            self.engine_status = EngineStatus::Ready;
+                            self.progress = 0.0;
+                            self.progress_step.clear();
+                            self.result_panel = Some(ResultPanel::Cancelled);
                         }
                         Err(PipelineError::UnsupportedFormat(err)) => {
                             self.engine_status = EngineStatus::UnsupportedFormat;
@@ -324,11 +339,22 @@ impl LiteMergeApp {
     }
 
     fn can_merge(&self) -> bool {
-        !self.is_merging && !self.queue.is_empty() && !self.output_dir.trim().is_empty()
+        !self.is_merging
+            && !self.queue.is_empty()
+            && !self.output_dir.trim().is_empty()
+            && !self.queue.has_invalid_page_ranges()
     }
 
     fn start_merge(&mut self, ctx: &egui::Context) {
         if self.is_merging || self.queue.is_empty() {
+            return;
+        }
+        if let Some((name, err)) = self.queue.first_invalid_page_range() {
+            self.result_panel = Some(ResultPanel::Error {
+                title: format!("Invalid page range for '{name}'"),
+                message: format!("{err} Example: 1-3,5 (or leave blank for all pages)."),
+                can_retry: false,
+            });
             return;
         }
         let dir_str = self.output_dir.trim();
@@ -342,10 +368,14 @@ impl LiteMergeApp {
         }
 
         let output_path = compose_output_path(&PathBuf::from(dir_str), &self.output_filename);
-        let paths = self.queue.paths();
+        let requests = self.queue.merge_requests();
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+        let worker_cancel = Arc::clone(&cancel_flag);
 
         self.active_view = ActiveView::Workspace;
         self.is_merging = true;
+        self.cancel_flag = Some(cancel_flag);
+        self.cancel_requested = false;
         self.engine_status = EngineStatus::Converting;
         self.result_panel = None;
         self.last_warnings.clear();
@@ -360,10 +390,15 @@ impl LiteMergeApp {
             let prog_tx = tx.clone();
             let prog_ctx = ctx.clone();
             let result = run_merge_guarded(|| {
-                files::run_merge_pipeline(&paths, &output_path, |progress, step| {
-                    let _ = prog_tx.send(WorkerEvent::MergeProgress { progress, step });
-                    prog_ctx.request_repaint();
-                })
+                files::run_merge_pipeline_with_options(
+                    &requests,
+                    &output_path,
+                    Some(&worker_cancel),
+                    |progress, step| {
+                        let _ = prog_tx.send(WorkerEvent::MergeProgress { progress, step });
+                        prog_ctx.request_repaint();
+                    },
+                )
             });
             let _ = tx.send(WorkerEvent::MergeFinished(result));
             ctx.request_repaint();
